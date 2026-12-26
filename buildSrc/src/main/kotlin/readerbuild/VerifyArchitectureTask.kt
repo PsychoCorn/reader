@@ -27,6 +27,19 @@ abstract class VerifyArchitectureTask : DefaultTask() {
         val engineModules = listOf("androidx.pdf", "org.readium", "androidx.webkit")
         val engineAndComposeModules = engineModules + "androidx.compose"
         val architectureRules = mapOf(
+            ":core:design" to ArchitectureRule(
+                allowedProjects = emptySet(),
+                forbiddenModulePrefixes = engineModules,
+                forbiddenImports = listOf(
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                    "io.github.psychocorn.reader.rendering.",
+                ),
+            ),
             ":rendering:api" to ArchitectureRule(
                 allowedProjects = emptySet(),
                 forbiddenModulePrefixes = engineAndComposeModules,
@@ -53,7 +66,7 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                 allowTestingImport = true,
             ),
             ":feature:reader" to ArchitectureRule(
-                allowedProjects = setOf(":rendering:api"),
+                allowedProjects = setOf(":rendering:api", ":core:design"),
                 forbiddenModulePrefixes = engineModules,
                 forbiddenImports = listOf(
                     "androidx.pdf.",
@@ -110,7 +123,7 @@ abstract class VerifyArchitectureTask : DefaultTask() {
             )
         }
         project.logger.lifecycle(
-            "verifyArchitecture: проверены rendering:api, testing:rendering, feature:reader; нарушений нет",
+            "verifyArchitecture: проверены core:design, rendering:api, testing:rendering, feature:reader; нарушений нет",
         )
     }
 

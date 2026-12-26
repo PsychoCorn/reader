@@ -1,0 +1,295 @@
+package io.github.psychocorn.reader.design
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppThemeControllerTest {
+    @Test
+    fun defaultThemeIsIos27LightWithBalancedGlass() {
+        val state = AppThemeController().state.value
+
+        assertEquals(AppThemePresets.Ios27Light.id, state.selectedThemeId)
+        assertEquals("iOS 27", state.effectiveTheme.displayName)
+        assertFalse(state.effectiveTheme.isDark)
+        assertEquals(AppThemePresets.DEFAULT_GLASS_TINT, state.effectiveTheme.glassTint)
+        assertEquals(AppThemePresets.builtIns, state.themes)
+        assertEquals(AppFonts.choices, state.fonts)
+        assertEquals(AppThemeBackgrounds.Mist.top, state.effectiveTheme.colors.backgroundTop)
+        assertEquals(AppThemeBackgrounds.Mist.bottom, state.effectiveTheme.colors.backgroundBottom)
+        assertNull(state.glassTintOverride)
+        assertNull(state.accentOverride)
+        assertNull(state.fontFamilyOverride)
+        assertNull(state.fontScaleOverride)
+        assertNull(state.backgroundOverrideId)
+    }
+
+    @Test
+    fun selectThemeSwitchesBuiltInAndRejectsUnknown() {
+        val controller = AppThemeController()
+        controller.setGlassTint(0.9f)
+        controller.setFontScale(1.2f)
+
+        assertTrue(controller.selectTheme(AppThemePresets.Ios27Dark.id))
+        val dark = controller.state.value
+        assertEquals(AppThemePresets.Ios27Dark.id, dark.selectedThemeId)
+        assertTrue(dark.effectiveTheme.isDark)
+        assertEquals(AppThemePresets.Ios27Dark.glassTint, dark.effectiveTheme.glassTint)
+        assertNull("Смена темы сбрасывает быстрые переопределения", dark.glassTintOverride)
+        assertNull(dark.fontScaleOverride)
+
+        assertFalse(controller.selectTheme(AppThemeId("missing")))
+        assertEquals(AppThemePresets.Ios27Dark.id, controller.state.value.selectedThemeId)
+    }
+
+    @Test
+    fun glassTintOverrideClampsAndCanBeReset() {
+        val controller = AppThemeController()
+
+        controller.setGlassTint(0.8f)
+        assertEquals(0.8f, controller.state.value.effectiveTheme.glassTint)
+        assertEquals(0.8f, controller.state.value.glassTintOverride)
+
+        controller.setGlassTint(2f)
+        assertEquals(1f, controller.state.value.effectiveTheme.glassTint)
+        controller.setGlassTint(-1f)
+        assertEquals(0f, controller.state.value.effectiveTheme.glassTint)
+        assertEquals(
+            "0 — максимально прозрачное стекло",
+            0.46f,
+            controller.state.value.effectiveTheme.glassColors().fillTop.alpha,
+            0.003f,
+        )
+        controller.setGlassTint(1f)
+        assertEquals(
+            "1 — полностью тонированное стекло",
+            0.88f,
+            controller.state.value.effectiveTheme.glassColors().fillTop.alpha,
+            0.003f,
+        )
+
+        controller.setGlassTint(null)
+        assertNull(controller.state.value.glassTintOverride)
+        assertEquals(AppThemePresets.Ios27Light.glassTint, controller.state.value.effectiveTheme.glassTint)
+        assertThrows(IllegalArgumentException::class.java) { controller.setGlassTint(Float.NaN) }
+    }
+
+    @Test
+    fun accentOverrideComputesContrastingForegroundAndCanBeReset() {
+        val controller = AppThemeController()
+        val yellow = Color(0xFFFFCC00)
+
+        controller.setAccent(yellow)
+        val yellowTheme = controller.state.value.effectiveTheme
+        assertEquals(yellow, yellowTheme.colors.accent)
+        assertTrue("На светлом акценте текст должен быть тёмным", yellowTheme.colors.onAccent.luminance() < 0.5f)
+        assertNotEquals(AppThemePresets.Ios27Light.colors.accentSoft, yellowTheme.colors.accentSoft)
+
+        val darkBlue = Color(0xFF003A80)
+        controller.setAccent(darkBlue)
+        assertEquals(Color.White, controller.state.value.effectiveTheme.colors.onAccent)
+
+        controller.setAccent(null)
+        assertNull(controller.state.value.accentOverride)
+        assertEquals(AppThemePresets.Ios27Light.colors.accent, controller.state.value.effectiveTheme.colors.accent)
+    }
+
+    @Test
+    fun fontFamilyAndScaleOverridesAreIndependentOfDocumentTheme() {
+        val controller = AppThemeController()
+
+        assertTrue(controller.setFontFamily(AppFonts.Serif.id))
+        assertEquals(AppFonts.Serif.id, controller.state.value.effectiveTheme.fontFamilyId)
+        assertFalse(controller.setFontFamily(AppFontId("not-registered")))
+        assertEquals(AppFonts.Serif.id, controller.state.value.fontFamilyOverride)
+
+        controller.setFontScale(1.2f)
+        assertEquals(1.2f, controller.state.value.effectiveTheme.fontScale)
+        controller.setFontScale(9f)
+        assertEquals(AppThemeLimits.MAX_FONT_SCALE, controller.state.value.effectiveTheme.fontScale)
+        controller.setFontScale(0.01f)
+        assertEquals(AppThemeLimits.MIN_FONT_SCALE, controller.state.value.effectiveTheme.fontScale)
+
+        controller.resetTypographyOverrides()
+        assertNull(controller.state.value.fontFamilyOverride)
+        assertNull(controller.state.value.fontScaleOverride)
+        assertEquals(AppFonts.DefaultId, controller.state.value.effectiveTheme.fontFamilyId)
+        assertEquals(1f, controller.state.value.effectiveTheme.fontScale)
+        assertThrows(IllegalArgumentException::class.java) { controller.setFontScale(Float.NaN) }
+    }
+
+    @Test
+    fun customFontCanBeRegisteredAndSelected() {
+        val controller = AppThemeController()
+        val customFont = AppFontChoice(
+            id = AppFontId("user-literary"),
+            displayName = "Пользовательский литературный",
+            family = androidx.compose.ui.text.font.FontFamily.Serif,
+        )
+
+        assertTrue(controller.registerFont(customFont))
+        assertTrue(customFont in controller.state.value.fonts)
+        assertTrue(controller.setFontFamily(customFont.id))
+        assertEquals(customFont.id, controller.state.value.effectiveTheme.fontFamilyId)
+        assertFalse("Встроенный шрифт нельзя заменить", controller.registerFont(AppFonts.System))
+    }
+
+    @Test
+    fun backgroundOverrideMustMatchThemePolarityAndIsClearedOnThemeChange() {
+        val controller = AppThemeController()
+
+        assertTrue(controller.setBackground(AppThemeBackgrounds.WarmPaper.id))
+        assertEquals(AppThemeBackgrounds.WarmPaper.top, controller.state.value.effectiveTheme.colors.backgroundTop)
+        assertEquals(AppThemeBackgrounds.WarmPaper.bottom, controller.state.value.effectiveTheme.colors.backgroundBottom)
+        assertFalse(
+            "Тёмный фон не применяется к светлой теме",
+            controller.setBackground(AppThemeBackgrounds.Night.id),
+        )
+        assertEquals(AppThemeBackgrounds.WarmPaper.id, controller.state.value.backgroundOverrideId)
+
+        controller.selectTheme(AppThemePresets.Ios27Dark.id)
+        assertNull(controller.state.value.backgroundOverrideId)
+        assertEquals(AppThemeBackgrounds.Night.top, controller.state.value.effectiveTheme.colors.backgroundTop)
+        assertTrue(controller.setBackground(AppThemeBackgrounds.Aurora.id))
+        assertEquals(AppThemeBackgrounds.Aurora.top, controller.state.value.effectiveTheme.colors.backgroundTop)
+
+        controller.setBackground(null)
+        assertNull(controller.state.value.backgroundOverrideId)
+        assertEquals(AppThemeBackgrounds.Night.top, controller.state.value.effectiveTheme.colors.backgroundTop)
+    }
+
+    @Test
+    fun customThemeCanBeRegisteredReplacedSelectedAndRemoved() {
+        val controller = AppThemeController()
+        val custom = AppThemePresets.Default.copy(
+            id = AppThemeId("user-warm"),
+            displayName = "Тёплая бумага",
+            isBuiltIn = false,
+            glassTint = 0.7f,
+            fontFamilyId = AppFonts.Serif.id,
+            fontScale = 1.1f,
+            colors = AppThemePresets.Default.colors.copy(
+                surface = Color(0xFFFFFBF2),
+                backgroundTop = Color(0xFFFCF8F2),
+                backgroundBottom = Color(0xFFF1E6D4),
+            ),
+        )
+        controller.setGlassTint(0.1f)
+        controller.setFontScale(0.9f)
+
+        assertTrue(controller.registerCustomTheme(custom))
+        val state = controller.state.value
+        assertEquals(custom.id, state.selectedThemeId)
+        assertEquals(3, state.themes.size)
+        assertEquals(custom.id, state.effectiveTheme.id)
+        assertEquals("Пользовательская тема выбирается со своими значениями", 0.7f, state.effectiveTheme.glassTint)
+        assertEquals(AppFonts.Serif.id, state.effectiveTheme.fontFamilyId)
+        assertEquals(1.1f, state.effectiveTheme.fontScale)
+        assertNull(state.glassTintOverride)
+        assertNull(state.fontScaleOverride)
+
+        val replacement = custom.copy(displayName = "Тёплая бумага 2", glassTint = 0.6f)
+        assertTrue(controller.registerCustomTheme(replacement))
+        assertEquals(3, controller.state.value.themes.size)
+        assertEquals("Тёплая бумага 2", controller.state.value.effectiveTheme.displayName)
+
+        assertFalse(
+            "Встроенный id зарезервирован",
+            controller.registerCustomTheme(AppThemePresets.Ios27Light.copy(displayName = "Подмена", isBuiltIn = false)),
+        )
+        assertFalse(controller.removeCustomTheme(AppThemePresets.Ios27Light.id))
+        assertTrue(controller.removeCustomTheme(custom.id))
+        assertEquals(2, controller.state.value.themes.size)
+        assertEquals("Удаление активной темы возвращает iOS 27", AppThemePresets.DefaultId, controller.state.value.selectedThemeId)
+        assertFalse(controller.removeCustomTheme(custom.id))
+    }
+
+    @Test
+    fun removingInactiveCustomThemeKeepsCurrentSelection() {
+        val controller = AppThemeController()
+        val custom = AppThemePresets.Default.copy(
+            id = AppThemeId("inactive"),
+            displayName = "Неактивная",
+            isBuiltIn = false,
+        )
+        assertTrue(controller.registerCustomTheme(custom))
+        assertTrue(controller.selectTheme(AppThemePresets.Ios27Dark.id))
+
+        assertTrue(controller.removeCustomTheme(custom.id))
+        assertEquals(AppThemePresets.Ios27Dark.id, controller.state.value.selectedThemeId)
+    }
+
+    @Test
+    fun resetToDefaultClearsAllOverridesButKeepsRegisteredThemesAndFonts() {
+        val controller = AppThemeController()
+        val customFont = AppFontChoice(AppFontId("custom-font"), "Свой", androidx.compose.ui.text.font.FontFamily.SansSerif)
+        controller.registerFont(customFont)
+        val custom = AppThemePresets.Default.copy(
+            id = AppThemeId("custom-theme"),
+            displayName = "Своя",
+            isBuiltIn = false,
+        )
+        controller.registerCustomTheme(custom)
+        controller.setGlassTint(0.8f)
+        controller.setAccent(Color(0xFFFF9500))
+        controller.setFontFamily(customFont.id)
+        controller.setFontScale(1.2f)
+        controller.setBackground(AppThemeBackgrounds.Mint.id)
+
+        controller.resetToDefault()
+
+        val state = controller.state.value
+        assertEquals(AppThemePresets.DefaultId, state.selectedThemeId)
+        assertEquals(AppThemePresets.Ios27Light, state.effectiveTheme)
+        assertNull(state.glassTintOverride)
+        assertNull(state.accentOverride)
+        assertNull(state.fontFamilyOverride)
+        assertNull(state.fontScaleOverride)
+        assertNull(state.backgroundOverrideId)
+        assertTrue(state.themes.any { it.id == custom.id })
+        assertTrue(state.fonts.any { it.id == customFont.id })
+    }
+
+    @Test
+    fun stateOverridesAreAppliedToEffectiveThemeWithoutMutatingPreset() {
+        val state = AppThemeState.default().copy(
+            glassTintOverride = 0.9f,
+            accentOverride = Color(0xFFFF2D55),
+            fontFamilyOverride = AppFonts.Monospace.id,
+            fontScaleOverride = 1.15f,
+            backgroundOverrideId = AppThemeBackgrounds.WarmPaper.id,
+        )
+
+        val effective = state.effectiveTheme
+        assertEquals(0.9f, effective.glassTint)
+        assertEquals(Color(0xFFFF2D55), effective.colors.accent)
+        assertEquals(AppFonts.Monospace.id, effective.fontFamilyId)
+        assertEquals(1.15f, effective.fontScale)
+        assertEquals(AppThemeBackgrounds.WarmPaper.top, effective.colors.backgroundTop)
+        assertEquals("Встроенный пресет не мутируется", 0.45f, AppThemePresets.Ios27Light.glassTint)
+        assertEquals(Color(0xFF007AFF), AppThemePresets.Ios27Light.colors.accent)
+    }
+
+    @Test
+    fun invalidThemeDefinitionsAreRejectedAtConstruction() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AppThemePresets.Default.copy(displayName = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppThemePresets.Default.copy(glassTint = 1.5f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppThemePresets.Default.copy(cornerScale = 0f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppThemePresets.Default.copy(fontScale = 2f)
+        }
+    }
+
+}

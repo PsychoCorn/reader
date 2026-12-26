@@ -7,6 +7,7 @@ import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.psychocorn.reader.design.AppThemePresets
 import io.github.psychocorn.reader.feature.reader.ReaderUiState
 import io.github.psychocorn.reader.feature.reader.ReaderViewModel
 import io.github.psychocorn.reader.rendering.api.model.PositionAnchor
@@ -32,6 +33,7 @@ class ReaderActivityRobolectricTest {
     @Test
     fun fakeDocumentBindsAndRecreateRebindsSameSessionAtSamePosition() {
         lateinit var viewModel: ReaderViewModel
+        var themeViewModel: ReaderThemeViewModel? = null
         var initialActivity: MainActivity? = null
         var initialDecor: View? = null
 
@@ -44,6 +46,8 @@ class ReaderActivityRobolectricTest {
                     activity,
                     ReaderViewModel.Factory(ReaderAssembly.registry),
                 )[ReaderViewModel::class.java]
+                themeViewModel = ViewModelProvider(activity)[ReaderThemeViewModel::class.java]
+                assertEquals(AppThemePresets.Ios27Light.id, themeViewModel!!.controller.state.value.selectedThemeId)
                 viewModel.open(ReaderAssembly.createDemoSource(activity))
                 idleMain()
             }
@@ -67,6 +71,12 @@ class ReaderActivityRobolectricTest {
                 PositionAnchor.Flow("fake-flow-1", "section-1", "position-1"),
                 moved.locator?.anchor,
             )
+            scenario.onActivity {
+                idleMain()
+                themeViewModel!!.controller.selectTheme(AppThemePresets.Ios27Dark.id)
+                idleMain()
+            }
+            assertEquals(AppThemePresets.Ios27Dark.id, themeViewModel!!.controller.state.value.selectedThemeId)
 
             scenario.recreate()
             var recreatedActivity: MainActivity? = null
@@ -81,6 +91,13 @@ class ReaderActivityRobolectricTest {
                 ReaderViewModel.Factory(ReaderAssembly.registry),
             )[ReaderViewModel::class.java]
             assertSame("ViewModel и сеанс должны пережить пересоздание Activity", viewModel, recreatedViewModel)
+            val recreatedThemeViewModel = ViewModelProvider(secondActivity)[ReaderThemeViewModel::class.java]
+            assertSame("Контроллер оформления должен пережить пересоздание Activity", themeViewModel, recreatedThemeViewModel)
+            assertEquals(
+                "Выбранная тема оболочки должна сохраниться после recreate",
+                AppThemePresets.Ios27Dark.id,
+                recreatedThemeViewModel.controller.state.value.selectedThemeId,
+            )
             assertTrue("Новая поверхность должна быть привязана после recreate", containsPlaceholder(secondActivity.window.decorView))
             assertFalse("Старая поверхность должна быть отвязана при уничтожении View", containsPlaceholder(initialDecor))
             val afterRecreate = recreatedViewModel.uiState.value as ReaderUiState.Ready

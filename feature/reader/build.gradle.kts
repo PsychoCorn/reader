@@ -38,6 +38,8 @@ kotlin {
 dependencies {
     // Оболочка знает только общий контракт, но не реализации движков.
     api(project(":rendering:api"))
+    // Публичный ReaderDependencies отдаёт контроллер оформления оболочки.
+    api(project(":core:design"))
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

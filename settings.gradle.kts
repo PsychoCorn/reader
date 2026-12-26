@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "reader"
 
 include(":app")
+include(":core:design")
 include(":rendering:api")
 include(":testing:rendering")
 include(":feature:reader")

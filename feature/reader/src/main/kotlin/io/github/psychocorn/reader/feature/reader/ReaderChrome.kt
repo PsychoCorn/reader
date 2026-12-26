@@ -1,19 +1,30 @@
 package io.github.psychocorn.reader.feature.reader
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,6 +33,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,9 +44,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.psychocorn.reader.design.AppBackgroundId
+import io.github.psychocorn.reader.design.AppFontId
+import io.github.psychocorn.reader.design.AppThemeAccents
+import io.github.psychocorn.reader.design.AppThemeId
+import io.github.psychocorn.reader.design.AppThemeLimits
+import io.github.psychocorn.reader.design.AppThemeState
+import io.github.psychocorn.reader.design.ReaderDesignTheme
+import io.github.psychocorn.reader.design.LocalAppTheme
+import io.github.psychocorn.reader.design.glassColors
 import io.github.psychocorn.reader.rendering.api.model.Locator
 import io.github.psychocorn.reader.rendering.api.model.ReadingProgress
 import io.github.psychocorn.reader.rendering.api.model.ReaderTheme
@@ -53,42 +81,133 @@ data class ReaderChromeCallbacks(
     val onClearSelection: () -> Unit = {},
     val onDismissExternalLink: () -> Unit = {},
     val onOpenDemo: (() -> Unit)? = null,
+    // Оформление оболочки, а не документа.
+    val onAppThemeSelected: (AppThemeId) -> Unit = {},
+    val onGlassTintChanged: (Float?) -> Unit = {},
+    val onAccentChanged: (Color?) -> Unit = {},
+    val onFontFamilySelected: (AppFontId?) -> Unit = {},
+    val onFontScaleChanged: (Float?) -> Unit = {},
+    val onResetTypography: () -> Unit = {},
+    val onBackgroundSelected: (AppBackgroundId?) -> Unit = {},
+    val onResetDesign: () -> Unit = {},
 )
 
 /**
- * Capability-driven оболочка. Она не рисует текст книги: область документа
- * занимает отдельный [android.widget.FrameLayout], в который binder встраивает
- * поверхность движка.
+ * Capability-driven оболочка в стиле обновлённого в iOS 27 Liquid Glass.
+ *
+ * Она не рисует текст книги: область документа занимает отдельный
+ * [android.widget.FrameLayout], в который binder встраивает поверхность
+ * движка. Визуальный язык оболочки (стеклянная панель, крупные скругления,
+ * шрифт, фон) задаётся [themeState] и не влияет на тему документа, которую
+ * движок получает через `RenderPreferences`.
  */
 @Composable
 fun ReaderChrome(
     state: ReaderUiState,
     callbacks: ReaderChromeCallbacks,
+    themeState: AppThemeState = AppThemeState.default(),
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-    ) {
-        when (state) {
-            ReaderUiState.Idle -> IdleChrome(callbacks)
-            is ReaderUiState.Loading -> LoadingChrome(state)
-            is ReaderUiState.Failed -> FailedChrome(state, callbacks)
-            is ReaderUiState.Ready -> ReadyChrome(state, callbacks)
+    ReaderDesignTheme(themeState) {
+        var designDialogVisible by remember { mutableStateOf(false) }
+        val openDesign = { designDialogVisible = true }
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            GlassPanel {
+                when (state) {
+                    ReaderUiState.Idle -> IdleChrome(callbacks, openDesign)
+                    is ReaderUiState.Loading -> LoadingChrome(state)
+                    is ReaderUiState.Failed -> FailedChrome(state, callbacks, openDesign)
+                    is ReaderUiState.Ready -> ReadyChrome(state, callbacks, openDesign)
+                }
+            }
+        }
+
+        if (designDialogVisible) {
+            DesignSettingsDialog(
+                themeState = themeState,
+                callbacks = callbacks,
+                onDismiss = { designDialogVisible = false },
+            )
         }
     }
 }
 
+/**
+ * Плавающая стеклянная панель. Это Compose-аппроксимация Liquid Glass:
+ * полупрозрачный градиент, мягкий цветовой отсвет, световой контур и тень.
+ * Настоящее преломление фона требует отдельного backdrop-слоя и пока не
+ * реализовано.
+ */
 @Composable
-private fun IdleChrome(callbacks: ReaderChromeCallbacks) {
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("reader", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(8.dp))
+private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
+    val theme = LocalAppTheme.current
+    val glass = remember(theme) { theme.glassColors() }
+    val shape = MaterialTheme.shapes.extraLarge
+    val fill = Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
+    val glow = Brush.linearGradient(
+        colors = listOf(
+            theme.colors.backgroundGlow.copy(alpha = if (theme.isDark) 0.24f else 0.42f),
+            Color.Transparent,
+        ),
+        start = Offset.Zero,
+        end = Offset(900f, 280f),
+    )
+    val sheen = Brush.verticalGradient(
+        colors = listOf(glass.highlight, Color.Transparent),
+        startY = 0f,
+        endY = 190f,
+    )
+    val stroke = Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (theme.isDark) 10.dp else 18.dp,
+                shape = shape,
+                clip = false,
+            )
+            .clip(shape)
+            .background(fill)
+            .background(glow)
+            .background(sheen)
+            .border(BorderStroke(1.dp, stroke), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun IdleChrome(callbacks: ReaderChromeCallbacks, onOpenDesign: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "reader",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = onOpenDesign,
+                contentPadding = compactButtonPadding(),
+            ) {
+                Text("Оформление")
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
             "Каркас читалки готов к проверке контракта. " +
                 "Реальные форматы и выбор файла в этот этап не входят.",
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         callbacks.onOpenDemo?.let { openDemo ->
             Spacer(Modifier.height(12.dp))
@@ -102,7 +221,7 @@ private fun IdleChrome(callbacks: ReaderChromeCallbacks) {
 @Composable
 private fun LoadingChrome(state: ReaderUiState.Loading) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -115,9 +234,29 @@ private fun LoadingChrome(state: ReaderUiState.Loading) {
 }
 
 @Composable
-private fun FailedChrome(state: ReaderUiState.Failed, callbacks: ReaderChromeCallbacks) {
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("Не удалось открыть документ", style = MaterialTheme.typography.titleMedium)
+private fun FailedChrome(
+    state: ReaderUiState.Failed,
+    callbacks: ReaderChromeCallbacks,
+    onOpenDesign: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Не удалось открыть документ",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = onOpenDesign,
+                contentPadding = compactButtonPadding(),
+            ) {
+                Text("Оформление")
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Text(failureMessage(state.reason), style = MaterialTheme.typography.bodyMedium)
         callbacks.onOpenDemo?.let { openDemo ->
@@ -130,8 +269,12 @@ private fun FailedChrome(state: ReaderUiState.Failed, callbacks: ReaderChromeCal
 }
 
 @Composable
-private fun ReadyChrome(state: ReaderUiState.Ready, callbacks: ReaderChromeCallbacks) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+private fun ReadyChrome(
+    state: ReaderUiState.Ready,
+    callbacks: ReaderChromeCallbacks,
+    onOpenDesign: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             text = state.title,
             style = MaterialTheme.typography.titleMedium,
@@ -142,6 +285,7 @@ private fun ReadyChrome(state: ReaderUiState.Ready, callbacks: ReaderChromeCallb
             Text(
                 text = state.document.authors.joinToString(", "),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -149,7 +293,7 @@ private fun ReadyChrome(state: ReaderUiState.Ready, callbacks: ReaderChromeCallb
         Spacer(Modifier.height(4.dp))
         ProgressInfo(state.progress)
         Spacer(Modifier.height(6.dp))
-        ReadyControls(state, callbacks)
+        ReadyControls(state, callbacks, onOpenDesign)
         state.selectedText?.let { selected ->
             NoticeCard(
                 text = "Выделено: $selected",
@@ -177,6 +321,7 @@ private fun ProgressInfo(progress: ReadingProgress?) {
             LinearProgressIndicator(
                 progress = { fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
 
@@ -189,6 +334,7 @@ private fun ProgressInfo(progress: ReadingProgress?) {
             LinearProgressIndicator(
                 progress = { fraction.toFloat() },
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
 
@@ -197,7 +343,11 @@ private fun ProgressInfo(progress: ReadingProgress?) {
 }
 
 @Composable
-private fun ReadyControls(state: ReaderUiState.Ready, callbacks: ReaderChromeCallbacks) {
+private fun ReadyControls(
+    state: ReaderUiState.Ready,
+    callbacks: ReaderChromeCallbacks,
+    onOpenDesign: () -> Unit,
+) {
     val actions = state.actions
     var tocVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
@@ -241,6 +391,12 @@ private fun ReadyControls(state: ReaderUiState.Ready, callbacks: ReaderChromeCal
                     Text(if (settingsVisible) "Скрыть настройки" else "Настройки")
                 }
             }
+            OutlinedButton(
+                onClick = onOpenDesign,
+                contentPadding = compactButtonPadding(),
+            ) {
+                Text("Оформление")
+            }
         }
 
         if (actions.showPageJump) {
@@ -257,6 +413,7 @@ private fun ReadyControls(state: ReaderUiState.Ready, callbacks: ReaderChromeCal
                         onValueChange = { value -> pageInput = value.filter(Char::isDigit).take(6) },
                         label = { Text("Страница") },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.width(150.dp),
                     )
@@ -299,7 +456,7 @@ private fun SettingsControls(
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         if (actions.showTheme) {
-            Text("Тема", style = MaterialTheme.typography.labelMedium)
+            Text("Тема документа", style = MaterialTheme.typography.labelMedium)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -309,6 +466,7 @@ private fun SettingsControls(
                         selected = preferences.theme == theme,
                         onClick = { callbacks.onThemeSelected(theme) },
                         label = { Text(themeLabel(theme)) },
+                        shape = CircleShape,
                     )
                 }
             }
@@ -344,11 +502,176 @@ private fun SettingsControls(
 }
 
 @Composable
+private fun DesignSettingsDialog(
+    themeState: AppThemeState,
+    callbacks: ReaderChromeCallbacks,
+    onDismiss: () -> Unit,
+) {
+    val theme = themeState.effectiveTheme
+    val baseTheme = themeState.selectedTheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Оформление") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 500.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                SectionLabel("Тема приложения")
+                OptionRow {
+                    themeState.themes.forEach { item ->
+                        FilterChip(
+                            selected = item.id == themeState.selectedThemeId,
+                            onClick = { callbacks.onAppThemeSelected(item.id) },
+                            label = { Text(item.displayName) },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+
+                SectionLabel("Стекло: ${(theme.glassTint * 100).roundToInt()}% тонировки")
+                Text(
+                    "От почти прозрачного до полностью тонированного",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = theme.glassTint,
+                    onValueChange = { callbacks.onGlassTintChanged(it) },
+                    valueRange = 0f..1f,
+                    steps = 19,
+                    modifier = Modifier.semantics { contentDescription = "Тонировка стекла" },
+                )
+                if (themeState.glassTintOverride != null) {
+                    ResetRowButton("Вернуть стекло темы") { callbacks.onGlassTintChanged(null) }
+                }
+
+                SectionLabel("Акцент")
+                OptionRow {
+                    AppThemeAccents.options.forEach { option ->
+                        FilterChip(
+                            selected = theme.colors.accent == option.color,
+                            onClick = { callbacks.onAccentChanged(option.color) },
+                            label = { Text(option.displayName) },
+                            shape = CircleShape,
+                            leadingIcon = {
+                                Box(
+                                    Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(option.color),
+                                )
+                            },
+                        )
+                    }
+                }
+                if (themeState.accentOverride != null) {
+                    ResetRowButton("Вернуть акцент темы") { callbacks.onAccentChanged(null) }
+                }
+
+                SectionLabel("Шрифт оболочки")
+                OptionRow {
+                    themeState.fonts.forEach { font ->
+                        FilterChip(
+                            selected = theme.fontFamilyId == font.id,
+                            onClick = { callbacks.onFontFamilySelected(font.id) },
+                            label = { Text(font.displayName) },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+                Text(
+                    "Масштаб шрифта: ${(theme.fontScale * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Slider(
+                    value = theme.fontScale,
+                    onValueChange = { callbacks.onFontScaleChanged(it) },
+                    valueRange = AppThemeLimits.MIN_UI_FONT_SCALE..AppThemeLimits.MAX_UI_FONT_SCALE,
+                    steps = 7,
+                    modifier = Modifier.semantics { contentDescription = "Масштаб шрифта" },
+                )
+                if (themeState.fontFamilyOverride != null || themeState.fontScaleOverride != null) {
+                    ResetRowButton("Сбросить шрифт и масштаб") { callbacks.onResetTypography() }
+                }
+
+                SectionLabel("Фон")
+                OptionRow {
+                    themeState.backgrounds
+                        .filter { it.isDark == baseTheme.isDark }
+                        .forEach { option ->
+                            val selectedByTheme = themeState.backgroundOverrideId == null &&
+                                theme.colors.backgroundTop == option.top &&
+                                theme.colors.backgroundBottom == option.bottom
+                            val selected = themeState.backgroundOverrideId == option.id || selectedByTheme
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    callbacks.onBackgroundSelected(
+                                        if (themeState.backgroundOverrideId == option.id) null else option.id,
+                                    )
+                                },
+                                label = { Text(option.displayName) },
+                                shape = CircleShape,
+                            )
+                        }
+                }
+                if (themeState.backgroundOverrideId != null) {
+                    ResetRowButton("Вернуть фон темы") { callbacks.onBackgroundSelected(null) }
+                }
+
+                ResetRowButton("Сбросить оформление") { callbacks.onResetDesign() }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Готово")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun OptionRow(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ResetRowButton(label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = compactButtonPadding(),
+    ) {
+        Text(label)
+    }
+}
+
+@Composable
 private fun NoticeCard(text: String, actionLabel: String, onAction: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = MaterialTheme.shapes.small,
+        shape = MaterialTheme.shapes.medium,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
@@ -377,6 +700,7 @@ private fun TocDialog(
     val rows = remember(entries) { flattenToc(entries) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
         title = { Text("Оглавление") },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
@@ -406,7 +730,7 @@ private fun TocDialog(
 }
 
 @Composable
-private fun compactButtonPadding() = androidx.compose.foundation.layout.PaddingValues(
+private fun compactButtonPadding() = PaddingValues(
     horizontal = 12.dp,
     vertical = 6.dp,
 )

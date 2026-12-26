@@ -109,17 +109,14 @@ class ReaderViewModel(
 
     fun goTo(locator: Locator): Job? = changeSession { current ->
         current.goTo(locator)
-        Unit
     }
 
     fun goForward(): Job? = changeSession { current ->
         current.goForward()
-        Unit
     }
 
     fun goBackward(): Job? = changeSession { current ->
         current.goBackward()
-        Unit
     }
 
     /**

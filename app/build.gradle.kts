@@ -47,6 +47,7 @@ dependencies {
     // здесь, в точке сборки графа; UI и rendering:api её не импортируют.
     implementation(project(":testing:rendering"))
     implementation(libs.androidx.fragment)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

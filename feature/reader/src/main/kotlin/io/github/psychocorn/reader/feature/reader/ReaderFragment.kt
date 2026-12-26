@@ -1,13 +1,15 @@
 package io.github.psychocorn.reader.feature.reader
 
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsetsController
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
@@ -19,19 +21,26 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.psychocorn.reader.design.AppThemeController
+import io.github.psychocorn.reader.design.AppThemeDefinition
 import io.github.psychocorn.reader.rendering.api.surface.BoundSurface
 import io.github.psychocorn.reader.rendering.api.surface.ReaderSurfaceHost
 import kotlinx.coroutines.launch
 
 /**
- * Тонкий Android-хост: Compose-оболочка сверху, контейнер поверхности снизу.
+ * Тонкий Android-хост: плавающая стеклянная Compose-оболочка поверх
+ * полноэкранного контейнера поверхности.
  *
  * [BoundSurface] принадлежит view lifecycle и закрывается в [onDestroyView].
  * [ReaderViewModel] и его сеанс переживают пересоздание View при повороте;
  * новая поверхность получает последнюю позицию и настройки из сеанса.
+ * Оформление оболочки хранится отдельно в [AppThemeController] и не меняет
+ * `RenderPreferences` документа.
  */
 class ReaderFragment : Fragment() {
     private lateinit var viewModel: ReaderViewModel
+    private lateinit var themeController: AppThemeController
+    private var rootView: FrameLayout? = null
     private var surfaceContainer: FrameLayout? = null
     private var boundSurface: BoundSurface? = null
 
@@ -40,6 +49,7 @@ class ReaderFragment : Fragment() {
         val hostActivity = requireActivity()
         val dependencies = hostActivity as? ReaderDependencies
             ?: error("Activity оболочки должна реализовать ReaderDependencies")
+        themeController = dependencies.readerThemeController
         viewModel = ViewModelProvider(
             hostActivity,
             ReaderViewModel.Factory(dependencies.readerRegistry),
@@ -55,58 +65,77 @@ class ReaderFragment : Fragment() {
         val composeView = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
-        val frame = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
+        val frame = FrameLayout(context)
+        val root = FrameLayout(context).apply {
+            addView(
+                frame,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
             )
-        }
-        surfaceContainer = frame
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
             addView(
                 composeView,
-                LinearLayout.LayoutParams(
+                FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            addView(frame)
         }
+        rootView = root
+        surfaceContainer = frame
 
         composeView.setContent {
-            MaterialTheme {
-                val state by viewModel.uiState.collectAsStateWithLifecycle()
-                val demoProvider = activity as? ReaderDemoSourceProvider
-                val callbacks = ReaderChromeCallbacks(
-                    onGoBackward = { viewModel.goBackward() },
-                    onGoForward = { viewModel.goForward() },
-                    onGoTo = { target -> viewModel.goTo(target) },
-                    onJumpToPage = { page -> viewModel.jumpToPage(page) },
-                    onThemeSelected = { theme -> viewModel.setTheme(theme) },
-                    onTextScaleChange = { scale -> viewModel.setTextScale(scale) },
-                    onClearSelection = { viewModel.clearSelection() },
-                    onDismissExternalLink = { viewModel.dismissExternalLink() },
-                    onOpenDemo = demoProvider?.let { provider ->
-                        {
-                            provider.createDemoSource()?.let { source ->
-                                viewModel.open(source)
-                            }
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val themeState by themeController.state.collectAsStateWithLifecycle()
+            val demoProvider = activity as? ReaderDemoSourceProvider
+            val callbacks = ReaderChromeCallbacks(
+                onGoBackward = { viewModel.goBackward() },
+                onGoForward = { viewModel.goForward() },
+                onGoTo = { target -> viewModel.goTo(target) },
+                onJumpToPage = { page -> viewModel.jumpToPage(page) },
+                onThemeSelected = { theme -> viewModel.setTheme(theme) },
+                onTextScaleChange = { scale -> viewModel.setTextScale(scale) },
+                onClearSelection = { viewModel.clearSelection() },
+                onDismissExternalLink = { viewModel.dismissExternalLink() },
+                onOpenDemo = demoProvider?.let { provider ->
+                    {
+                        provider.createDemoSource()?.let { source ->
+                            viewModel.open(source)
                         }
-                    },
-                )
-                ReaderChrome(state = state, callbacks = callbacks)
-            }
+                    }
+                },
+                onAppThemeSelected = { id -> themeController.selectTheme(id) },
+                onGlassTintChanged = { tint -> themeController.setGlassTint(tint) },
+                onAccentChanged = { color -> themeController.setAccent(color) },
+                onFontFamilySelected = { id -> themeController.setFontFamily(id) },
+                onFontScaleChanged = { scale -> themeController.setFontScale(scale) },
+                onResetTypography = { themeController.resetTypographyOverrides() },
+                onBackgroundSelected = { id -> themeController.setBackground(id) },
+                onResetDesign = { themeController.resetToDefault() },
+            )
+            ReaderChrome(
+                state = state,
+                callbacks = callbacks,
+                themeState = themeState,
+            )
         }
         return root
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        applyTheme(themeController.state.value.effectiveTheme)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.uiState.collect { state -> syncSurface(state) }
+                launch {
+                    themeController.state.collect { themeState ->
+                        applyTheme(themeState.effectiveTheme)
+                    }
+                }
+                launch {
+                    viewModel.uiState.collect { state -> syncSurface(state) }
+                }
             }
         }
     }
@@ -114,6 +143,7 @@ class ReaderFragment : Fragment() {
     override fun onDestroyView() {
         closeBoundSurface()
         surfaceContainer = null
+        rootView = null
         super.onDestroyView()
     }
 
@@ -130,6 +160,34 @@ class ReaderFragment : Fragment() {
     private fun closeBoundSurface() {
         boundSurface?.close()
         boundSurface = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyTheme(theme: AppThemeDefinition) {
+        val top = theme.colors.backgroundTop.toArgb()
+        val bottom = theme.colors.backgroundBottom.toArgb()
+        rootView?.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(top, bottom),
+        )
+        val window = activity?.window ?: return
+        window.statusBarColor = top
+        window.navigationBarColor = bottom
+        val lightBars = !theme.isDark
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(
+                if (lightBars) mask else 0,
+                mask,
+            )
+        } else {
+            val lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            var flags = window.decorView.systemUiVisibility
+            flags = if (lightBars) flags or lightMask else flags and lightMask.inv()
+            window.decorView.systemUiVisibility = flags
+        }
     }
 
     private inner class FragmentSurfaceHost(

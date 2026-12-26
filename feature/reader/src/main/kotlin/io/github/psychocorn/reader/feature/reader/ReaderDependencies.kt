@@ -1,5 +1,6 @@
 package io.github.psychocorn.reader.feature.reader
 
+import io.github.psychocorn.reader.design.AppThemeController
 import io.github.psychocorn.reader.rendering.api.model.DocumentSource
 import io.github.psychocorn.reader.rendering.api.registry.RendererRegistry
 
@@ -11,6 +12,9 @@ import io.github.psychocorn.reader.rendering.api.registry.RendererRegistry
  */
 interface ReaderDependencies {
     val readerRegistry: RendererRegistry
+
+    /** Состояние оформления оболочки; не является темой документа движка. */
+    val readerThemeController: AppThemeController
 }
 
 /**

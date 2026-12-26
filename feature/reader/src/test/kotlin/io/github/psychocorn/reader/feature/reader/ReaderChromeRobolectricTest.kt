@@ -1,15 +1,28 @@
 package io.github.psychocorn.reader.feature.reader
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.psychocorn.reader.design.AppFonts
+import io.github.psychocorn.reader.design.AppThemeAccents
+import io.github.psychocorn.reader.design.AppThemeBackgrounds
+import io.github.psychocorn.reader.design.AppThemeController
+import io.github.psychocorn.reader.design.AppThemePresets
+import io.github.psychocorn.reader.design.AppThemeState
 import io.github.psychocorn.reader.rendering.api.model.AppearanceOption
 import io.github.psychocorn.reader.rendering.api.model.DocumentDescriptor
 import io.github.psychocorn.reader.rendering.api.model.DocumentFormat
@@ -27,10 +40,13 @@ import io.github.psychocorn.reader.rendering.api.model.TocEntry
 import io.github.psychocorn.reader.rendering.api.model.ZoomMode
 import io.github.psychocorn.reader.rendering.api.session.RenderState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 /**
  * Runtime-проверка Compose-оболочки без устройства: действия на экране
@@ -174,5 +190,101 @@ class ReaderChromeRobolectricTest {
         compose.onNode(hasSetTextAction()).performTextInput("4")
         compose.onNodeWithText("Перейти").assertIsEnabled().performClick()
         assertEquals(4, requestedPage)
+    }
+
+    @Test
+    fun designDialogChangesThemeGlassAccentFontScaleBackgroundAndResets() {
+        val controller = AppThemeController()
+        var designState by mutableStateOf(controller.state.value)
+        fun sync() {
+            designState = controller.state.value
+        }
+
+        compose.setContent {
+            ReaderChrome(
+                state = ReaderUiState.Idle,
+                themeState = designState,
+                callbacks = ReaderChromeCallbacks(
+                    onAppThemeSelected = { id ->
+                        controller.selectTheme(id)
+                        sync()
+                    },
+                    onGlassTintChanged = { value ->
+                        controller.setGlassTint(value)
+                        sync()
+                    },
+                    onAccentChanged = { color ->
+                        controller.setAccent(color)
+                        sync()
+                    },
+                    onFontFamilySelected = { id ->
+                        controller.setFontFamily(id)
+                        sync()
+                    },
+                    onFontScaleChanged = { scale ->
+                        controller.setFontScale(scale)
+                        sync()
+                    },
+                    onResetTypography = {
+                        controller.resetTypographyOverrides()
+                        sync()
+                    },
+                    onBackgroundSelected = { id ->
+                        controller.setBackground(id)
+                        sync()
+                    },
+                    onResetDesign = {
+                        controller.resetToDefault()
+                        sync()
+                    },
+                ),
+            )
+        }
+
+        compose.onNodeWithText("Оформление").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Тема приложения").assertIsDisplayed()
+        compose.onNodeWithText("Стекло: 45% тонировки").assertIsDisplayed()
+
+        compose.onNodeWithText("iOS 27 · тёмная").assertIsDisplayed().performClick()
+        assertEquals(AppThemePresets.Ios27Dark.id, designState.selectedThemeId)
+        compose.onNodeWithText("Стекло: 52% тонировки").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Тонировка стекла")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { setProgress ->
+                assertTrue("Slider должен принять новое значение", setProgress(0.7f))
+            }
+        val glassOverride = designState.glassTintOverride
+        assertTrue("Тонировка должна измениться через Slider", glassOverride != null && abs(glassOverride - 0.7f) <= 0.051f)
+
+        compose.onNodeWithText("Розовый").performScrollTo().assertIsDisplayed().performClick()
+        val pink = AppThemeAccents.options.first { it.id == "pink" }.color
+        assertEquals(pink, designState.accentOverride)
+
+        compose.onNodeWithText("С засечками").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(AppFonts.Serif.id, designState.fontFamilyOverride)
+
+        compose.onNodeWithContentDescription("Масштаб шрифта")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { setProgress ->
+                assertTrue("Slider должен принять новый масштаб", setProgress(1.1f))
+            }
+        val scaleOverride = designState.fontScaleOverride
+        assertTrue("Масштаб шрифта должен измениться через Slider", scaleOverride != null && scaleOverride in 1.049f..1.151f)
+
+        compose.onNodeWithText("Аврора").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(AppThemeBackgrounds.Aurora.id, designState.backgroundOverrideId)
+        assertEquals(AppThemeBackgrounds.Aurora.top, designState.effectiveTheme.colors.backgroundTop)
+
+        compose.onNodeWithText("Сбросить оформление").performScrollTo().performClick()
+        assertEquals(AppThemePresets.DefaultId, designState.selectedThemeId)
+        assertEquals(AppThemePresets.Ios27Light, designState.effectiveTheme)
+        assertNull(designState.glassTintOverride)
+        assertNull(designState.accentOverride)
+        assertNull(designState.fontFamilyOverride)
+        assertNull(designState.fontScaleOverride)
+        assertNull(designState.backgroundOverrideId)
+        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithText("Оформление").assertIsDisplayed()
     }
 }
