@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import io.github.psychocorn.reader.design.AppThemeController
+import io.github.psychocorn.reader.design.AppThemeDefinition
 import io.github.psychocorn.reader.feature.reader.ReaderDemoSourceProvider
 import io.github.psychocorn.reader.feature.reader.ReaderDependencies
 import io.github.psychocorn.reader.feature.reader.ReaderFragment
@@ -26,6 +27,10 @@ class MainActivity : FragmentActivity(), ReaderDependencies, ReaderDemoSourcePro
 
     override val readerThemeController: AppThemeController
         get() = themeViewModel.controller
+
+    override fun onReaderThemeApplied(theme: AppThemeDefinition) {
+        ReaderAssembly.updateDemoPlaceholderTheme(theme.isDark)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

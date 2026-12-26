@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 class ReaderFragment : Fragment() {
     private lateinit var viewModel: ReaderViewModel
     private lateinit var themeController: AppThemeController
+    private lateinit var readerDependencies: ReaderDependencies
     private var rootView: FrameLayout? = null
     private var surfaceContainer: FrameLayout? = null
     private var boundSurface: BoundSurface? = null
@@ -49,6 +50,7 @@ class ReaderFragment : Fragment() {
         val hostActivity = requireActivity()
         val dependencies = hostActivity as? ReaderDependencies
             ?: error("Activity оболочки должна реализовать ReaderDependencies")
+        readerDependencies = dependencies
         themeController = dependencies.readerThemeController
         viewModel = ViewModelProvider(
             hostActivity,
@@ -170,24 +172,27 @@ class ReaderFragment : Fragment() {
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(top, bottom),
         )
-        val window = activity?.window ?: return
-        window.statusBarColor = top
-        window.navigationBarColor = bottom
-        val lightBars = !theme.isDark
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(
-                if (lightBars) mask else 0,
-                mask,
-            )
-        } else {
-            val lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            var flags = window.decorView.systemUiVisibility
-            flags = if (lightBars) flags or lightMask else flags and lightMask.inv()
-            window.decorView.systemUiVisibility = flags
+        val window = activity?.window
+        if (window != null) {
+            window.statusBarColor = top
+            window.navigationBarColor = bottom
+            val lightBars = !theme.isDark
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                window.insetsController?.setSystemBarsAppearance(
+                    if (lightBars) mask else 0,
+                    mask,
+                )
+            } else {
+                val lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                var flags = window.decorView.systemUiVisibility
+                flags = if (lightBars) flags or lightMask else flags and lightMask.inv()
+                window.decorView.systemUiVisibility = flags
+            }
         }
+        readerDependencies.onReaderThemeApplied(theme)
     }
 
     private inner class FragmentSurfaceHost(

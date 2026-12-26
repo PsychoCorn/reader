@@ -53,22 +53,24 @@ class ReaderActivityRobolectricTest {
                 idleMain()
             }
 
+            val initialDecorView = checkNotNull(initialDecor)
             val ready = viewModel.uiState.value as? ReaderUiState.Ready
                 ?: throw AssertionError("Ожидалось Ready, получено ${viewModel.uiState.value}")
+            val expectedLightText = Color.rgb(0x1C, 0x1E, 0x24)
+            val expectedDarkText = Color.rgb(0xF5, 0xF7, 0xFB)
             assertEquals("Демонстрационный документ", ready.title)
             assertEquals(
                 "Демонстрационный документ (фейк)",
                 ready.document.descriptor.displayName,
             )
-            assertTrue("Поверхность должна быть встроена в настоящий Fragment-хост", containsPlaceholder(initialDecor!!))
-            val placeholder = findPlaceholder(initialDecor)
-            assertNotNull(placeholder)
+            assertTrue("Поверхность должна быть встроена в настоящий Fragment-хост", containsPlaceholder(initialDecorView))
+            val lightPlaceholder = checkNotNull(findPlaceholder(initialDecorView))
             assertEquals(
-                "Заглушка фейковой поверхности должна иметь светлый текст",
-                Color.WHITE,
-                placeholder!!.currentTextColor,
+                "В светлой теме заглушка должна иметь тёмный текст",
+                expectedLightText,
+                lightPlaceholder.currentTextColor,
             )
-            assertNotNull("Заглушка должна иметь собственную тёмную плашку", placeholder.background)
+            assertNotNull("Светлая заглушка должна иметь собственную плашку", lightPlaceholder.background)
 
             scenario.onActivity {
                 idleMain()
@@ -86,6 +88,14 @@ class ReaderActivityRobolectricTest {
                 idleMain()
             }
             assertEquals(AppThemePresets.StandardDark.id, themeViewModel!!.controller.state.value.selectedThemeId)
+            val darkPlaceholder = checkNotNull(findPlaceholder(initialDecorView))
+            assertSame("Переключение темы должно перекрасить уже привязанную заглушку", lightPlaceholder, darkPlaceholder)
+            assertEquals(
+                "В тёмной теме та же заглушка должна стать светлой",
+                expectedDarkText,
+                darkPlaceholder.currentTextColor,
+            )
+            assertNotNull("Тёмная заглушка должна иметь собственную плашку", darkPlaceholder.background)
 
             scenario.recreate()
             var recreatedActivity: MainActivity? = null
@@ -108,7 +118,15 @@ class ReaderActivityRobolectricTest {
                 recreatedThemeViewModel.controller.state.value.selectedThemeId,
             )
             assertTrue("Новая поверхность должна быть привязана после recreate", containsPlaceholder(secondActivity.window.decorView))
-            assertFalse("Старая поверхность должна быть отвязана при уничтожении View", containsPlaceholder(initialDecor))
+            assertFalse("Старая поверхность должна быть отвязана при уничтожении View", containsPlaceholder(initialDecorView))
+            val recreatedPlaceholder = checkNotNull(findPlaceholder(secondActivity.window.decorView))
+            assertNotSame("После recreate должна быть создана новая заглушка", lightPlaceholder, recreatedPlaceholder)
+            assertEquals(
+                "Новая заглушка после recreate должна сразу соответствовать тёмной теме",
+                expectedDarkText,
+                recreatedPlaceholder.currentTextColor,
+            )
+            assertNotNull("Новая заглушка после recreate должна иметь собственную плашку", recreatedPlaceholder.background)
             val afterRecreate = recreatedViewModel.uiState.value as ReaderUiState.Ready
             assertEquals(
                 "Смысловая позиция должна сохраниться после перепривязки",
@@ -152,4 +170,5 @@ class ReaderActivityRobolectricTest {
         }
         return null
     }
+
 }

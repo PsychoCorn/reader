@@ -2,6 +2,7 @@ package io.github.psychocorn.reader.design
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -29,6 +30,10 @@ val LocalAppTheme = staticCompositionLocalOf { AppThemePresets.Default }
  * `Shapes` и типографику: цвета, фон, стекло, шрифт из каталога и масштаб
  * шрифта. Системный Sans Serif используется как ближайшая кроссплатформенная
  * замена SF Pro; фирменный шрифт Apple в APK не входит.
+ *
+ * `LocalContentColor` задаётся здесь же как `colorScheme.onSurface`: иначе
+ * `Text` без явного цвета получает чёрный цвет по умолчанию и не читается
+ * в тёмной теме.
  */
 @Composable
 fun ReaderDesignTheme(
@@ -43,7 +48,10 @@ fun ReaderDesignTheme(
     val typography = remember(theme.fontScale, fontFamily) {
         readerTypography(fontFamily = fontFamily, scale = theme.fontScale)
     }
-    CompositionLocalProvider(LocalAppTheme provides theme) {
+    CompositionLocalProvider(
+        LocalAppTheme provides theme,
+        LocalContentColor provides colorScheme.onSurface,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

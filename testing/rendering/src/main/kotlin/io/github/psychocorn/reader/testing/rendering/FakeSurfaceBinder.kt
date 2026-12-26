@@ -1,6 +1,5 @@
 package io.github.psychocorn.reader.testing.rendering
 
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.ViewGroup
@@ -19,13 +18,32 @@ import io.github.psychocorn.reader.rendering.api.surface.RenderSurfaceBinder
  *
  * По умолчанию binder не обращается к View-полям хоста, поэтому подходит для
  * быстрых JVM-тестов. С [attachPlaceholder] он добавляет в контейнер
- * TextView в тёмной полупрозрачной плашке — заглушка читается и на светлом,
- * и на тёмном фоне и позволяет увидеть работу хоста в debug APK.
+ * TextView в полупрозрачной плашке, адаптирующейся к светлой или тёмной теме
+ * оболочки через [setPlaceholderDark]. Заглушка позволяет увидеть работу хоста
+ * в debug APK.
  */
 class FakeSurfaceBinder(
     override val engineId: EngineId,
     private val attachPlaceholder: Boolean = false,
 ) : RenderSurfaceBinder {
+    @Volatile
+    private var placeholderIsDark: Boolean = false
+
+    @Volatile
+    private var activePlaceholder: TextView? = null
+
+    /**
+     * Перекрашивает уже показанную заглушку без пересоздания поверхности и
+     * запоминает тему для следующего [bind]. Вызывается на главном потоке.
+     * При `attachPlaceholder = false` View-поля хоста не читаются.
+     */
+    fun setPlaceholderDark(isDark: Boolean) {
+        placeholderIsDark = isDark
+        activePlaceholder?.let { placeholder ->
+            stylePlaceholder(placeholder, isDark)
+        }
+    }
+
     override fun bind(host: ReaderSurfaceHost, session: RenderSession): BoundSurface {
         require(session.engineId == engineId) {
             "Binder ${engineId.value} не может обслуживать движок ${session.engineId.value}"
@@ -37,30 +55,20 @@ class FakeSurfaceBinder(
         if (attachPlaceholder) {
             val container = host.container
             val density = container.resources.displayMetrics.density
-            val placeholderBackground = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24f * density
-                setColor(0xCC1A1C22.toInt())
-                setStroke(
-                    (1f * density).toInt().coerceAtLeast(1),
-                    0x33FFFFFF,
-                )
-            }
             val placeholder = TextView(container.context).apply {
                 text = "Фейковая поверхность\n${session.document.descriptor.displayName}"
                 textSize = 16f
                 gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
                 setPadding(
                     (24f * density).toInt(),
                     (16f * density).toInt(),
                     (24f * density).toInt(),
                     (16f * density).toInt(),
                 )
-                background = placeholderBackground
-                elevation = 2f * density
             }
+            stylePlaceholder(placeholder, placeholderIsDark)
             container.removeAllViews()
+            activePlaceholder = placeholder
             container.addView(
                 placeholder,
                 FrameLayout.LayoutParams(
@@ -73,9 +81,38 @@ class FakeSurfaceBinder(
                 if (placeholder.parent === container) {
                     container.removeView(placeholder)
                 }
+                if (activePlaceholder === placeholder) {
+                    activePlaceholder = null
+                }
             }
         }
         return bound
+    }
+
+    private fun stylePlaceholder(placeholder: TextView, isDark: Boolean) {
+        val density = placeholder.resources.displayMetrics.density
+        val backgroundColor = if (isDark) DARK_BACKGROUND else LIGHT_BACKGROUND
+        val strokeColor = if (isDark) DARK_STROKE else LIGHT_STROKE
+        val textColor = if (isDark) DARK_TEXT else LIGHT_TEXT
+        placeholder.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 24f * density
+            setColor(backgroundColor)
+            setStroke(
+                (1f * density).toInt().coerceAtLeast(1),
+                strokeColor,
+            )
+        }
+        placeholder.setTextColor(textColor)
+    }
+
+    private companion object {
+        val LIGHT_BACKGROUND: Int = 0xF5FFFFFF.toInt()
+        val LIGHT_STROKE: Int = 0x66808BA0.toInt()
+        val LIGHT_TEXT: Int = 0xFF1C1E24.toInt()
+        val DARK_BACKGROUND: Int = 0xE6262C3A.toInt()
+        val DARK_STROKE: Int = 0x66AAB6CC.toInt()
+        val DARK_TEXT: Int = 0xFFF5F7FB.toInt()
     }
 }
 

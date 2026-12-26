@@ -1,10 +1,13 @@
 package io.github.psychocorn.reader.feature.reader
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,6 +26,7 @@ import io.github.psychocorn.reader.design.AppThemeBackgrounds
 import io.github.psychocorn.reader.design.AppThemeController
 import io.github.psychocorn.reader.design.AppThemePresets
 import io.github.psychocorn.reader.design.AppThemeState
+import io.github.psychocorn.reader.design.ReaderDesignTheme
 import io.github.psychocorn.reader.rendering.api.model.AppearanceOption
 import io.github.psychocorn.reader.rendering.api.model.DocumentDescriptor
 import io.github.psychocorn.reader.rendering.api.model.DocumentFormat
@@ -286,5 +290,27 @@ class ReaderChromeRobolectricTest {
         assertNull(designState.backgroundOverrideId)
         compose.onNodeWithText("Готово").performClick()
         compose.onNodeWithText("Оформление").assertIsDisplayed()
+    }
+
+    @Test
+    fun darkThemeProvidesLightDefaultTextColorForBareText() {
+        val controller = AppThemeController()
+        controller.selectTheme(AppThemePresets.StandardDark.id)
+        var capturedContentColor: Color? = null
+
+        compose.setContent {
+            ReaderDesignTheme(themeState = controller.state.value) {
+                capturedContentColor = LocalContentColor.current
+                Text("reader")
+                Text("Прочитано 0%")
+            }
+        }
+
+        compose.waitForIdle()
+        assertEquals(
+            "Text без явного цвета в тёмной теме должен получать светлый onSurface",
+            Color(0xFFF5F7FB),
+            capturedContentColor,
+        )
     }
 }
