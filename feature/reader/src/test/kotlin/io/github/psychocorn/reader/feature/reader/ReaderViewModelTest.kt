@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -392,11 +393,105 @@ class ReaderViewModelTest {
         assertTrue("onCleared должен освободить связанную поверхность", bound.isClosed)
     }
 
-    private fun viewModelTest(block: suspend TestScope.() -> Unit) = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+    @Test
+    fun menuAutoHidesAfterDefaultThreeSecondsAndInteractionResetsTimer() = viewModelTest {
+        val viewModel = harness().viewModel
+
+        assertTrue(viewModel.menuExpanded.value)
+        assertEquals(ReaderMenuSettings.DEFAULT_AUTO_HIDE_MILLIS, viewModel.menuAutoHideMillis.value)
+
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue("До трёх секунд бездействия меню ещё раскрыто", viewModel.menuExpanded.value)
+
+        viewModel.notifyMenuInteraction()
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue("Взаимодействие должно заново запустить отсчёт", viewModel.menuExpanded.value)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse("После трёх секунд бездействия меню должно свернуться", viewModel.menuExpanded.value)
+    }
+
+    @Test
+    fun menuAutoHideDelayIsConfigurableAndZeroDisablesTimer() = viewModelTest {
+        val viewModel = harness().viewModel
+
+        assertFalse(viewModel.setMenuAutoHideMillis(-1))
+        assertFalse(viewModel.setMenuAutoHideMillis(ReaderMenuSettings.MAX_AUTO_HIDE_MILLIS + 1))
+        assertTrue(viewModel.setMenuAutoHideMillis(5_000L))
+        assertEquals(5_000L, viewModel.menuAutoHideMillis.value)
+
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse("Новая задержка должна применяться к активному таймеру", viewModel.menuExpanded.value)
+
+        viewModel.toggleMenu()
+        assertTrue(viewModel.menuExpanded.value)
+        assertTrue(viewModel.setMenuAutoHideMillis(ReaderMenuSettings.NEVER_MILLIS))
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertTrue("Значение 0 отключает автоскрытие", viewModel.menuExpanded.value)
+    }
+
+    @Test
+    fun menuTimerIsHeldWhileModalDialogIsOpenAndRestartsAfterRelease() = viewModelTest {
+        val viewModel = harness().viewModel
+
+        advanceTimeBy(2_500)
+        runCurrent()
+        viewModel.setMenuTimerHeld(true)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue("Пока открыт диалог, меню не должно сворачиваться по таймеру", viewModel.menuExpanded.value)
+
+        viewModel.setMenuTimerHeld(false)
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse(viewModel.menuExpanded.value)
+    }
+
+    @Test
+    fun menuCollapsesImmediatelyOutsideAndTogglesByCornerButton() = viewModelTest {
+        val viewModel = harness().viewModel
+
+        viewModel.collapseMenu()
+        assertFalse(viewModel.menuExpanded.value)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertFalse("Свёрнутое меню не раскрывается таймером", viewModel.menuExpanded.value)
+
+        viewModel.toggleMenu()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(1_000)
+        runCurrent()
+        viewModel.toggleMenu()
+        assertFalse("Кнопка в углу сворачивает раскрытое меню сразу", viewModel.menuExpanded.value)
+
+        viewModel.toggleMenu()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse("Повторное раскрытие снова запускает таймер", viewModel.menuExpanded.value)
+    }
+
+    private fun viewModelTest(block: suspend TestScope.() -> Unit) {
+        val dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
         try {
-            block()
+            runTest(dispatcher) {
+                block()
+            }
         } finally {
             Dispatchers.resetMain()
         }

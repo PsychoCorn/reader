@@ -7,17 +7,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.psychocorn.reader.design.AppFonts
@@ -44,6 +48,7 @@ import io.github.psychocorn.reader.rendering.api.model.TocEntry
 import io.github.psychocorn.reader.rendering.api.model.ZoomMode
 import io.github.psychocorn.reader.rendering.api.session.RenderState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -200,6 +205,7 @@ class ReaderChromeRobolectricTest {
     fun designDialogChangesThemeGlassAccentFontScaleBackgroundAndResets() {
         val controller = AppThemeController()
         var designState by mutableStateOf(controller.state.value)
+        var selectedAutoHide by mutableStateOf(ReaderMenuSettings.DEFAULT_AUTO_HIDE_MILLIS)
         fun sync() {
             designState = controller.state.value
         }
@@ -208,6 +214,7 @@ class ReaderChromeRobolectricTest {
             ReaderChrome(
                 state = ReaderUiState.Idle,
                 themeState = designState,
+                menuAutoHideMillis = selectedAutoHide,
                 callbacks = ReaderChromeCallbacks(
                     onAppThemeSelected = { id ->
                         controller.selectTheme(id)
@@ -241,6 +248,7 @@ class ReaderChromeRobolectricTest {
                         controller.resetToDefault()
                         sync()
                     },
+                    onMenuAutoHideChanged = { millis -> selectedAutoHide = millis },
                 ),
             )
         }
@@ -280,6 +288,9 @@ class ReaderChromeRobolectricTest {
         assertEquals(AppThemeBackgrounds.Aurora.id, designState.backgroundOverrideId)
         assertEquals(AppThemeBackgrounds.Aurora.top, designState.effectiveTheme.colors.backgroundTop)
 
+        compose.onNodeWithText("5 секунд").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(5_000L, selectedAutoHide)
+
         compose.onNodeWithText("Сбросить оформление").performScrollTo().performClick()
         assertEquals(AppThemePresets.DefaultId, designState.selectedThemeId)
         assertEquals(AppThemePresets.StandardLight, designState.effectiveTheme)
@@ -288,8 +299,61 @@ class ReaderChromeRobolectricTest {
         assertNull(designState.fontFamilyOverride)
         assertNull(designState.fontScaleOverride)
         assertNull(designState.backgroundOverrideId)
+        assertEquals("Сброс оформления не меняет автоскрытие меню", 5_000L, selectedAutoHide)
         compose.onNodeWithText("Готово").performClick()
         compose.onNodeWithText("Оформление").assertIsDisplayed()
+    }
+
+    @Test
+    fun menuCornerButtonTogglesPanelWithAnimationAndOutsideTapRequestsHide() {
+        var expanded by mutableStateOf(true)
+        var outsideTaps = 0
+        var interactions = 0
+
+        compose.setContent {
+            ReaderChrome(
+                state = ReaderUiState.Idle,
+                menuExpanded = expanded,
+                callbacks = ReaderChromeCallbacks(
+                    onOpenDemo = {},
+                    onMenuToggle = { expanded = !expanded },
+                    onMenuOutsideTap = {
+                        outsideTaps += 1
+                        expanded = false
+                    },
+                    onMenuInteraction = { interactions += 1 },
+                ),
+            )
+        }
+
+        compose.onNodeWithText("Оформление").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Свернуть меню").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertFalse("Круглая кнопка должна сворачивать меню", expanded)
+        compose.onNodeWithText("Оформление").assertDoesNotExist()
+
+        compose.onNodeWithContentDescription("Открыть меню").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertTrue("Та же кнопка должна раскрывать меню", expanded)
+        compose.onNodeWithText("Оформление").assertIsDisplayed()
+
+        val interactionsBeforeOutsideTap = interactions
+        compose.onRoot().performTouchInput {
+            click(Offset(width / 2f, height - 10f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, outsideTaps)
+        assertFalse("Касание вне панели скрывает меню сразу", expanded)
+
+        compose.onNodeWithContentDescription("Открыть меню").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Оформление").performClick()
+        assertTrue(
+            "Нажатие на действие меню должно отмечаться как взаимодействие",
+            interactions > interactionsBeforeOutsideTap,
+        )
+        assertEquals("Клик внутри панели не должен срабатывать как клик снаружи", 1, outsideTaps)
+        assertTrue("Клик внутри панели не должен сворачивать меню", expanded)
     }
 
     @Test

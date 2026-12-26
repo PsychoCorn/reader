@@ -5,6 +5,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 /**
  * Проверка настоящих MainActivity + ReaderFragment + ComposeView + FakeSurfaceBinder
@@ -150,12 +152,66 @@ class ReaderActivityRobolectricTest {
         assertEquals("Закрытие Activity должно очистить ViewModel и вернуть Idle", ReaderUiState.Idle, viewModel.uiState.value)
     }
 
+    @Test
+    fun menuAutoHidesByTimerAndToggleResizesComposeHost() {
+        lateinit var viewModel: ReaderViewModel
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                idleMain()
+                viewModel = ViewModelProvider(
+                    activity,
+                    ReaderViewModel.Factory(ReaderAssembly.registry),
+                )[ReaderViewModel::class.java]
+                val composeView = checkNotNull(findComposeView(activity.window.decorView))
+                assertTrue("Меню должно стартовать раскрытым", viewModel.menuExpanded.value)
+                assertEquals(
+                    "В раскрытом виде Compose-хост занимает весь экран",
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    composeView.layoutParams.height,
+                )
+                assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, composeView.layoutParams.width)
+
+                shadowOf(Looper.getMainLooper()).idleFor(3_000, TimeUnit.MILLISECONDS)
+                idleMain()
+                assertFalse("Через 3 секунды бездействия меню должно свернуться", viewModel.menuExpanded.value)
+                assertEquals(
+                    "В свёрнутом виде Compose-хост занимает только область кнопки",
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    composeView.layoutParams.height,
+                )
+                assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, composeView.layoutParams.width)
+
+                viewModel.toggleMenu()
+                idleMain()
+                assertTrue(viewModel.menuExpanded.value)
+                assertEquals(
+                    "После раскрытия хост снова занимает весь экран",
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    composeView.layoutParams.height,
+                )
+                assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, composeView.layoutParams.width)
+            }
+        }
+    }
+
     private fun idleMain() {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun containsPlaceholder(root: View): Boolean {
         return findPlaceholder(root) != null
+    }
+
+    private fun findComposeView(root: View): ComposeView? {
+        if (root is ComposeView) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                val nested = findComposeView(root.getChildAt(index))
+                if (nested != null) return nested
+            }
+        }
+        return null
     }
 
     private fun findPlaceholder(root: View): TextView? {

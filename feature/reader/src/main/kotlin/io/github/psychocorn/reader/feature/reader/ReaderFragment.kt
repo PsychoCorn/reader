@@ -4,6 +4,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
@@ -43,6 +44,7 @@ class ReaderFragment : Fragment() {
     private lateinit var readerDependencies: ReaderDependencies
     private var rootView: FrameLayout? = null
     private var surfaceContainer: FrameLayout? = null
+    private var composeView: ComposeView? = null
     private var boundSurface: BoundSurface? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,10 +66,16 @@ class ReaderFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         val context = requireContext()
-        val composeView = ComposeView(context).apply {
+        val createdCompose = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
         val frame = FrameLayout(context)
+        val initialMenuHeight = if (viewModel.menuExpanded.value) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        val initialMenuExpanded = viewModel.menuExpanded.value
         val root = FrameLayout(context).apply {
             addView(
                 frame,
@@ -77,19 +85,27 @@ class ReaderFragment : Fragment() {
                 ),
             )
             addView(
-                composeView,
+                createdCompose,
                 FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (initialMenuExpanded) {
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    } else {
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    },
+                    initialMenuHeight,
+                    if (initialMenuExpanded) Gravity.TOP or Gravity.START else Gravity.TOP or Gravity.END,
                 ),
             )
         }
         rootView = root
         surfaceContainer = frame
+        composeView = createdCompose
 
-        composeView.setContent {
+        createdCompose.setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val themeState by themeController.state.collectAsStateWithLifecycle()
+            val menuExpanded by viewModel.menuExpanded.collectAsStateWithLifecycle()
+            val menuAutoHideMillis by viewModel.menuAutoHideMillis.collectAsStateWithLifecycle()
             val demoProvider = activity as? ReaderDemoSourceProvider
             val callbacks = ReaderChromeCallbacks(
                 onGoBackward = { viewModel.goBackward() },
@@ -115,11 +131,18 @@ class ReaderFragment : Fragment() {
                 onResetTypography = { themeController.resetTypographyOverrides() },
                 onBackgroundSelected = { id -> themeController.setBackground(id) },
                 onResetDesign = { themeController.resetToDefault() },
+                onMenuToggle = { viewModel.toggleMenu() },
+                onMenuOutsideTap = { viewModel.collapseMenu() },
+                onMenuInteraction = { viewModel.notifyMenuInteraction() },
+                onMenuHoldChanged = { held -> viewModel.setMenuTimerHeld(held) },
+                onMenuAutoHideChanged = { millis -> viewModel.setMenuAutoHideMillis(millis) },
             )
             ReaderChrome(
                 state = state,
                 callbacks = callbacks,
                 themeState = themeState,
+                menuExpanded = menuExpanded,
+                menuAutoHideMillis = menuAutoHideMillis,
             )
         }
         return root
@@ -138,6 +161,9 @@ class ReaderFragment : Fragment() {
                 launch {
                     viewModel.uiState.collect { state -> syncSurface(state) }
                 }
+                launch {
+                    viewModel.menuExpanded.collect { expanded -> updateComposeHeight(expanded) }
+                }
             }
         }
     }
@@ -145,8 +171,36 @@ class ReaderFragment : Fragment() {
     override fun onDestroyView() {
         closeBoundSurface()
         surfaceContainer = null
+        composeView = null
         rootView = null
         super.onDestroyView()
+    }
+
+    /**
+     * В свёрнутом виде Compose-хост занимает только область круглой кнопки,
+     * пропуская касания к документу; в раскрытом — весь экран, чтобы ловить
+     * касание вне панели и плавно анимировать меню.
+     */
+    private fun updateComposeHeight(expanded: Boolean) {
+        val view = composeView ?: return
+        val params = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        val width = if (expanded) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        val height = if (expanded) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        val gravity = if (expanded) Gravity.TOP or Gravity.START else Gravity.TOP or Gravity.END
+        if (params.width != width || params.height != height || params.gravity != gravity) {
+            params.width = width
+            params.height = height
+            params.gravity = gravity
+            view.layoutParams = params
+        }
     }
 
     private fun syncSurface(state: ReaderUiState) {

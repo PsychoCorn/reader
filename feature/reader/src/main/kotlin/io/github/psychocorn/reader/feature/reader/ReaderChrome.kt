@@ -1,9 +1,21 @@
 package io.github.psychocorn.reader.feature.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +26,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +64,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,6 +110,12 @@ data class ReaderChromeCallbacks(
     val onResetTypography: () -> Unit = {},
     val onBackgroundSelected: (AppBackgroundId?) -> Unit = {},
     val onResetDesign: () -> Unit = {},
+    // Сворачиваемое меню.
+    val onMenuToggle: () -> Unit = {},
+    val onMenuOutsideTap: () -> Unit = {},
+    val onMenuInteraction: () -> Unit = {},
+    val onMenuHoldChanged: (Boolean) -> Unit = {},
+    val onMenuAutoHideChanged: (Long) -> Unit = {},
 )
 
 /**
@@ -100,30 +126,122 @@ data class ReaderChromeCallbacks(
  * движка. Визуальный язык оболочки (стеклянная панель, крупные скругления,
  * шрифт, фон) задаётся [themeState] и не влияет на тему документа, которую
  * движок получает через `RenderPreferences`.
+ *
+ * При [menuExpanded] == false на экране остаётся только круглая кнопка в
+ * верхнем углу — она раскрывает меню обратно. Раскрытие и сворачивание
+ * анимированы; касание прозрачной области вне панели вызывает
+ * [ReaderChromeCallbacks.onMenuOutsideTap].
  */
 @Composable
 fun ReaderChrome(
     state: ReaderUiState,
     callbacks: ReaderChromeCallbacks,
     themeState: AppThemeState = AppThemeState.default(),
+    menuExpanded: Boolean = true,
+    menuAutoHideMillis: Long = ReaderMenuSettings.DEFAULT_AUTO_HIDE_MILLIS,
     modifier: Modifier = Modifier,
 ) {
     ReaderDesignTheme(themeState) {
         var designDialogVisible by remember { mutableStateOf(false) }
-        val openDesign = { designDialogVisible = true }
+        val interactiveCallbacks = callbacks.withMenuInteraction()
+        val openDesign = {
+            callbacks.onMenuInteraction()
+            designDialogVisible = true
+        }
+        val scrimInteraction = remember { MutableInteractionSource() }
+
+        DisposableEffect(designDialogVisible) {
+            if (designDialogVisible) callbacks.onMenuHoldChanged(true)
+            onDispose {
+                if (designDialogVisible) callbacks.onMenuHoldChanged(false)
+            }
+        }
 
         Box(
             modifier = modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .then(
+                    if (menuExpanded) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.wrapContentWidth(Alignment.End)
+                    },
+                ),
         ) {
-            GlassPanel {
-                when (state) {
-                    ReaderUiState.Idle -> IdleChrome(callbacks, openDesign)
-                    is ReaderUiState.Loading -> LoadingChrome(state)
-                    is ReaderUiState.Failed -> FailedChrome(state, callbacks, openDesign)
-                    is ReaderUiState.Ready -> ReadyChrome(state, callbacks, openDesign)
+            if (menuExpanded) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                            onClick = callbacks.onMenuOutsideTap,
+                        )
+                        .semantics { contentDescription = "Скрыть меню снаружи" },
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (menuExpanded) {
+                            Modifier.fillMaxWidth()
+                        } else {
+                            Modifier.wrapContentWidth(Alignment.End)
+                        },
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .then(if (menuExpanded) Modifier.fillMaxWidth() else Modifier)
+                        .height(48.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MenuCornerButton(
+                        expanded = menuExpanded,
+                        onClick = {
+                            callbacks.onMenuInteraction()
+                            callbacks.onMenuToggle()
+                        },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = menuExpanded,
+                    enter = fadeIn(tween(180)) +
+                        expandVertically(tween(240), expandFrom = Alignment.Top) +
+                        scaleIn(
+                            animationSpec = tween(240),
+                            initialScale = 0.94f,
+                            transformOrigin = TransformOrigin(1f, 0f),
+                        ),
+                    exit = fadeOut(tween(140)) +
+                        shrinkVertically(tween(200), shrinkTowards = Alignment.Top) +
+                        scaleOut(
+                            animationSpec = tween(200),
+                            targetScale = 0.96f,
+                            transformOrigin = TransformOrigin(1f, 0f),
+                        ),
+                ) {
+                    GlassPanel(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                        callbacks.onMenuInteraction()
+                                    }
+                                }
+                            },
+                    ) {
+                        when (state) {
+                            ReaderUiState.Idle -> IdleChrome(interactiveCallbacks, openDesign)
+                            is ReaderUiState.Loading -> LoadingChrome(state)
+                            is ReaderUiState.Failed -> FailedChrome(state, interactiveCallbacks, openDesign)
+                            is ReaderUiState.Ready -> ReadyChrome(state, interactiveCallbacks, openDesign)
+                        }
+                    }
                 }
             }
         }
@@ -131,8 +249,103 @@ fun ReaderChrome(
         if (designDialogVisible) {
             DesignSettingsDialog(
                 themeState = themeState,
-                callbacks = callbacks,
+                menuAutoHideMillis = menuAutoHideMillis,
+                callbacks = interactiveCallbacks,
                 onDismiss = { designDialogVisible = false },
+            )
+        }
+    }
+}
+
+/** Любое действие в меню считается взаимодействием и перезапускает таймер. */
+private fun ReaderChromeCallbacks.withMenuInteraction(): ReaderChromeCallbacks = copy(
+    onGoBackward = { onMenuInteraction(); onGoBackward() },
+    onGoForward = { onMenuInteraction(); onGoForward() },
+    onGoTo = { target -> onMenuInteraction(); onGoTo(target) },
+    onJumpToPage = { page -> onMenuInteraction(); onJumpToPage(page) },
+    onThemeSelected = { theme -> onMenuInteraction(); onThemeSelected(theme) },
+    onTextScaleChange = { scale -> onMenuInteraction(); onTextScaleChange(scale) },
+    onClearSelection = { onMenuInteraction(); onClearSelection() },
+    onDismissExternalLink = { onMenuInteraction(); onDismissExternalLink() },
+    onOpenDemo = onOpenDemo?.let { action ->
+        {
+            onMenuInteraction()
+            action()
+        }
+    },
+    onAppThemeSelected = { id -> onMenuInteraction(); onAppThemeSelected(id) },
+    onGlassTintChanged = { value -> onMenuInteraction(); onGlassTintChanged(value) },
+    onAccentChanged = { color -> onMenuInteraction(); onAccentChanged(color) },
+    onFontFamilySelected = { id -> onMenuInteraction(); onFontFamilySelected(id) },
+    onFontScaleChanged = { value -> onMenuInteraction(); onFontScaleChanged(value) },
+    onResetTypography = { onMenuInteraction(); onResetTypography() },
+    onBackgroundSelected = { id -> onMenuInteraction(); onBackgroundSelected(id) },
+    onResetDesign = { onMenuInteraction(); onResetDesign() },
+    onMenuAutoHideChanged = { value -> onMenuInteraction(); onMenuAutoHideChanged(value) },
+)
+
+/**
+ * Круглая стеклянная кнопка в верхнем углу. Когда меню раскрыто, шеврон
+ * смотрит вверх (свернуть); когда свёрнуто — вниз (раскрыть). Поворот
+ * анимируется.
+ */
+@Composable
+private fun MenuCornerButton(
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val theme = LocalAppTheme.current
+    val glass = remember(theme) { theme.glassColors() }
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "menuCornerChevron",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val shape = CircleShape
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)),
+                shape,
+            )
+            .border(
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom))),
+                shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .semantics {
+                contentDescription = if (expanded) "Свернуть меню" else "Открыть меню"
+            }
+            .padding(13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = rotation },
+        ) {
+            val color = theme.colors.onSurface
+            val stroke = 2.2.dp.toPx()
+            drawLine(
+                color = color,
+                start = Offset(size.width * 0.16f, size.height * 0.36f),
+                end = Offset(size.width * 0.5f, size.height * 0.66f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = color,
+                start = Offset(size.width * 0.5f, size.height * 0.66f),
+                end = Offset(size.width * 0.84f, size.height * 0.36f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
             )
         }
     }
@@ -145,7 +358,10 @@ fun ReaderChrome(
  * реализовано.
  */
 @Composable
-private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
+private fun GlassPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val theme = LocalAppTheme.current
     val glass = remember(theme) { theme.glassColors() }
     val shape = MaterialTheme.shapes.extraLarge
@@ -166,7 +382,7 @@ private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
     val stroke = Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom))
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             // Закруглённые background-слои вместо shadow+clip: на некоторых
             // устройствах тень поверх полупрозрачной заливки даёт светлый
@@ -320,6 +536,8 @@ private fun ProgressInfo(progress: ReadingProgress?) {
                 progress = { fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
             )
         }
 
@@ -333,6 +551,8 @@ private fun ProgressInfo(progress: ReadingProgress?) {
                 progress = { fraction.toFloat() },
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
             )
         }
 
@@ -350,6 +570,13 @@ private fun ReadyControls(
     var tocVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
     var pageInput by remember { mutableStateOf("") }
+
+    DisposableEffect(tocVisible) {
+        if (tocVisible) callbacks.onMenuHoldChanged(true)
+        onDispose {
+            if (tocVisible) callbacks.onMenuHoldChanged(false)
+        }
+    }
 
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -375,7 +602,10 @@ private fun ReadyControls(
             }
             if (actions.showToc) {
                 OutlinedButton(
-                    onClick = { tocVisible = true },
+                    onClick = {
+                        callbacks.onMenuInteraction()
+                        tocVisible = true
+                    },
                     contentPadding = compactButtonPadding(),
                 ) {
                     Text("Оглавление")
@@ -383,7 +613,10 @@ private fun ReadyControls(
             }
             if (actions.showSettings) {
                 OutlinedButton(
-                    onClick = { settingsVisible = !settingsVisible },
+                    onClick = {
+                        callbacks.onMenuInteraction()
+                        settingsVisible = !settingsVisible
+                    },
                     contentPadding = compactButtonPadding(),
                 ) {
                     Text(if (settingsVisible) "Скрыть настройки" else "Настройки")
@@ -408,7 +641,10 @@ private fun ReadyControls(
                 ) {
                     OutlinedTextField(
                         value = pageInput,
-                        onValueChange = { value -> pageInput = value.filter(Char::isDigit).take(6) },
+                        onValueChange = { value ->
+                            callbacks.onMenuInteraction()
+                            pageInput = value.filter(Char::isDigit).take(6)
+                        },
                         label = { Text("Страница") },
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
@@ -502,6 +738,7 @@ private fun SettingsControls(
 @Composable
 private fun DesignSettingsDialog(
     themeState: AppThemeState,
+    menuAutoHideMillis: Long,
     callbacks: ReaderChromeCallbacks,
     onDismiss: () -> Unit,
 ) {
@@ -620,6 +857,23 @@ private fun DesignSettingsDialog(
                 }
                 if (themeState.backgroundOverrideId != null) {
                     ResetRowButton("Вернуть фон темы") { callbacks.onBackgroundSelected(null) }
+                }
+
+                SectionLabel("Автоскрытие меню")
+                Text(
+                    "После бездействия; касание вне панели скрывает меню сразу.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OptionRow {
+                    ReaderMenuSettings.autoHideOptions.forEach { option ->
+                        FilterChip(
+                            selected = menuAutoHideMillis == option.millis,
+                            onClick = { callbacks.onMenuAutoHideChanged(option.millis) },
+                            label = { Text(option.label) },
+                            shape = CircleShape,
+                        )
+                    }
                 }
 
                 ResetRowButton("Сбросить оформление") { callbacks.onResetDesign() }

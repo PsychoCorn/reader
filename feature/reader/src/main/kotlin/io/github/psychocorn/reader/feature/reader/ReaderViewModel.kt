@@ -20,6 +20,7 @@ import io.github.psychocorn.reader.rendering.api.surface.ReaderSurfaceHost
 import io.github.psychocorn.reader.rendering.api.model.DocumentSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,12 +41,24 @@ class ReaderViewModel(
     private val _uiState = MutableStateFlow<ReaderUiState>(ReaderUiState.Idle)
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
+    private val _menuExpanded = MutableStateFlow(true)
+    val menuExpanded: StateFlow<Boolean> = _menuExpanded.asStateFlow()
+
+    private val _menuAutoHideMillis = MutableStateFlow(ReaderMenuSettings.DEFAULT_AUTO_HIDE_MILLIS)
+    val menuAutoHideMillis: StateFlow<Long> = _menuAutoHideMillis.asStateFlow()
+
     private var session: RenderSession? = null
     private var openJob: Job? = null
     private var observationJob: Job? = null
     private var generation: Long = 0
     private var selectedText: String? = null
     private var pendingExternalLink: String? = null
+    private var menuAutoHideJob: Job? = null
+    private var menuTimerHeld: Boolean = false
+
+    init {
+        scheduleMenuAutoHide()
+    }
 
     /**
      * Закрывает текущий сеанс (если он есть) и запускает открытие нового.
@@ -169,6 +182,59 @@ class ReaderViewModel(
         (_uiState.value as? ReaderUiState.Ready)?.let { _uiState.value = it.copy(pendingExternalLink = null) }
     }
 
+    /** Сворачивает раскрытое меню или раскрывает его по круглой кнопке в углу. */
+    fun toggleMenu() {
+        if (_menuExpanded.value) {
+            collapseMenu()
+        } else {
+            _menuExpanded.value = true
+            scheduleMenuAutoHide()
+        }
+    }
+
+    /** Немедленно скрывает меню; используется, в частности, при касании вне панели. */
+    fun collapseMenu() {
+        _menuExpanded.value = false
+        menuAutoHideJob?.cancel()
+        menuAutoHideJob = null
+    }
+
+    /** Любое взаимодействие с раскрытым меню заново запускает таймер бездействия. */
+    fun notifyMenuInteraction() {
+        if (_menuExpanded.value && !menuTimerHeld) {
+            scheduleMenuAutoHide()
+        }
+    }
+
+    /**
+     * Удерживает меню раскрытым, пока открыт модальный диалог (оглавление,
+     * оформление), чтобы таймер не свернул панель под диалогом.
+     */
+    fun setMenuTimerHeld(held: Boolean) {
+        if (menuTimerHeld == held) return
+        menuTimerHeld = held
+        if (held) {
+            menuAutoHideJob?.cancel()
+            menuAutoHideJob = null
+        } else {
+            scheduleMenuAutoHide()
+        }
+    }
+
+    /**
+     * Задаёт задержку автоскрытия в миллисекундах: 0 — никогда, допустимый
+     * диапазон 0..[ReaderMenuSettings.MAX_AUTO_HIDE_MILLIS]. Таймер активного
+     * меню перезапускается с новой задержкой. Некорректное значение отвергается.
+     */
+    fun setMenuAutoHideMillis(millis: Long): Boolean {
+        if (!ReaderMenuSettings.isValidAutoHideMillis(millis)) return false
+        _menuAutoHideMillis.value = millis
+        if (_menuExpanded.value && !menuTimerHeld) {
+            scheduleMenuAutoHide()
+        }
+        return true
+    }
+
     /** Закрывает сеанс и возвращает оболочку в [ReaderUiState.Idle]. */
     fun close() {
         generation += 1
@@ -262,6 +328,20 @@ class ReaderViewModel(
     }
 
     private fun isCurrent(requestGeneration: Long): Boolean = requestGeneration == generation
+
+    private fun scheduleMenuAutoHide() {
+        menuAutoHideJob?.cancel()
+        menuAutoHideJob = null
+        if (!_menuExpanded.value || menuTimerHeld) return
+        val delayMillis = _menuAutoHideMillis.value
+        if (delayMillis <= ReaderMenuSettings.NEVER_MILLIS) return
+        menuAutoHideJob = viewModelScope.launch {
+            delay(delayMillis)
+            if (_menuExpanded.value && !menuTimerHeld) {
+                _menuExpanded.value = false
+            }
+        }
+    }
 
     class Factory(
         private val registry: RendererRegistry,
