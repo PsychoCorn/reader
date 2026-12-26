@@ -1,0 +1,15 @@
+# Gradle
+.gradle/
+.kotlin/
+**/build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+captures/
+.cxx/
+
+# OS / misc
+*.log
+*.hprof
