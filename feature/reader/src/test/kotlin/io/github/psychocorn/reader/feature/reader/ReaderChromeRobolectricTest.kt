@@ -245,8 +245,8 @@ class ReaderChromeRobolectricTest {
         compose.onNodeWithText("Тема приложения").assertIsDisplayed()
         compose.onNodeWithText("Стекло: 45% тонировки").assertIsDisplayed()
 
-        compose.onNodeWithText("iOS 27 · тёмная").assertIsDisplayed().performClick()
-        assertEquals(AppThemePresets.Ios27Dark.id, designState.selectedThemeId)
+        compose.onNodeWithText("Стандартная · тёмная").assertIsDisplayed().performClick()
+        assertEquals(AppThemePresets.StandardDark.id, designState.selectedThemeId)
         compose.onNodeWithText("Стекло: 52% тонировки").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Тонировка стекла")
@@ -278,7 +278,7 @@ class ReaderChromeRobolectricTest {
 
         compose.onNodeWithText("Сбросить оформление").performScrollTo().performClick()
         assertEquals(AppThemePresets.DefaultId, designState.selectedThemeId)
-        assertEquals(AppThemePresets.Ios27Light, designState.effectiveTheme)
+        assertEquals(AppThemePresets.StandardLight, designState.effectiveTheme)
         assertNull(designState.glassTintOverride)
         assertNull(designState.accentOverride)
         assertNull(designState.fontFamilyOverride)

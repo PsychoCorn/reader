@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -115,6 +115,7 @@ fun ReaderChrome(
         Box(
             modifier = modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             GlassPanel {
@@ -167,15 +168,12 @@ private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (theme.isDark) 10.dp else 18.dp,
-                shape = shape,
-                clip = false,
-            )
-            .clip(shape)
-            .background(fill)
-            .background(glow)
-            .background(sheen)
+            // Закруглённые background-слои вместо shadow+clip: на некоторых
+            // устройствах тень поверх полупрозрачной заливки даёт светлый
+            // прямоугольный подслой, а форма фона не должна зависеть от клипа.
+            .background(fill, shape)
+            .background(glow, shape)
+            .background(sheen, shape)
             .border(BorderStroke(1.dp, stroke), shape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         content = content,

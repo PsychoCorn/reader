@@ -12,11 +12,11 @@ import org.junit.Test
 
 class AppThemeControllerTest {
     @Test
-    fun defaultThemeIsIos27LightWithBalancedGlass() {
+    fun defaultThemeIsStandardLightWithBalancedGlass() {
         val state = AppThemeController().state.value
 
-        assertEquals(AppThemePresets.Ios27Light.id, state.selectedThemeId)
-        assertEquals("iOS 27", state.effectiveTheme.displayName)
+        assertEquals(AppThemePresets.StandardLight.id, state.selectedThemeId)
+        assertEquals("Стандартная", state.effectiveTheme.displayName)
         assertFalse(state.effectiveTheme.isDark)
         assertEquals(AppThemePresets.DEFAULT_GLASS_TINT, state.effectiveTheme.glassTint)
         assertEquals(AppThemePresets.builtIns, state.themes)
@@ -36,16 +36,16 @@ class AppThemeControllerTest {
         controller.setGlassTint(0.9f)
         controller.setFontScale(1.2f)
 
-        assertTrue(controller.selectTheme(AppThemePresets.Ios27Dark.id))
+        assertTrue(controller.selectTheme(AppThemePresets.StandardDark.id))
         val dark = controller.state.value
-        assertEquals(AppThemePresets.Ios27Dark.id, dark.selectedThemeId)
+        assertEquals(AppThemePresets.StandardDark.id, dark.selectedThemeId)
         assertTrue(dark.effectiveTheme.isDark)
-        assertEquals(AppThemePresets.Ios27Dark.glassTint, dark.effectiveTheme.glassTint)
+        assertEquals(AppThemePresets.StandardDark.glassTint, dark.effectiveTheme.glassTint)
         assertNull("Смена темы сбрасывает быстрые переопределения", dark.glassTintOverride)
         assertNull(dark.fontScaleOverride)
 
         assertFalse(controller.selectTheme(AppThemeId("missing")))
-        assertEquals(AppThemePresets.Ios27Dark.id, controller.state.value.selectedThemeId)
+        assertEquals(AppThemePresets.StandardDark.id, controller.state.value.selectedThemeId)
     }
 
     @Test
@@ -76,7 +76,7 @@ class AppThemeControllerTest {
 
         controller.setGlassTint(null)
         assertNull(controller.state.value.glassTintOverride)
-        assertEquals(AppThemePresets.Ios27Light.glassTint, controller.state.value.effectiveTheme.glassTint)
+        assertEquals(AppThemePresets.StandardLight.glassTint, controller.state.value.effectiveTheme.glassTint)
         assertThrows(IllegalArgumentException::class.java) { controller.setGlassTint(Float.NaN) }
     }
 
@@ -89,7 +89,7 @@ class AppThemeControllerTest {
         val yellowTheme = controller.state.value.effectiveTheme
         assertEquals(yellow, yellowTheme.colors.accent)
         assertTrue("На светлом акценте текст должен быть тёмным", yellowTheme.colors.onAccent.luminance() < 0.5f)
-        assertNotEquals(AppThemePresets.Ios27Light.colors.accentSoft, yellowTheme.colors.accentSoft)
+        assertNotEquals(AppThemePresets.StandardLight.colors.accentSoft, yellowTheme.colors.accentSoft)
 
         val darkBlue = Color(0xFF003A80)
         controller.setAccent(darkBlue)
@@ -97,7 +97,7 @@ class AppThemeControllerTest {
 
         controller.setAccent(null)
         assertNull(controller.state.value.accentOverride)
-        assertEquals(AppThemePresets.Ios27Light.colors.accent, controller.state.value.effectiveTheme.colors.accent)
+        assertEquals(AppThemePresets.StandardLight.colors.accent, controller.state.value.effectiveTheme.colors.accent)
     }
 
     @Test
@@ -153,7 +153,7 @@ class AppThemeControllerTest {
         )
         assertEquals(AppThemeBackgrounds.WarmPaper.id, controller.state.value.backgroundOverrideId)
 
-        controller.selectTheme(AppThemePresets.Ios27Dark.id)
+        controller.selectTheme(AppThemePresets.StandardDark.id)
         assertNull(controller.state.value.backgroundOverrideId)
         assertEquals(AppThemeBackgrounds.Night.top, controller.state.value.effectiveTheme.colors.backgroundTop)
         assertTrue(controller.setBackground(AppThemeBackgrounds.Aurora.id))
@@ -201,12 +201,12 @@ class AppThemeControllerTest {
 
         assertFalse(
             "Встроенный id зарезервирован",
-            controller.registerCustomTheme(AppThemePresets.Ios27Light.copy(displayName = "Подмена", isBuiltIn = false)),
+            controller.registerCustomTheme(AppThemePresets.StandardLight.copy(displayName = "Подмена", isBuiltIn = false)),
         )
-        assertFalse(controller.removeCustomTheme(AppThemePresets.Ios27Light.id))
+        assertFalse(controller.removeCustomTheme(AppThemePresets.StandardLight.id))
         assertTrue(controller.removeCustomTheme(custom.id))
         assertEquals(2, controller.state.value.themes.size)
-        assertEquals("Удаление активной темы возвращает iOS 27", AppThemePresets.DefaultId, controller.state.value.selectedThemeId)
+        assertEquals("Удаление активной темы возвращает стандартную тему", AppThemePresets.DefaultId, controller.state.value.selectedThemeId)
         assertFalse(controller.removeCustomTheme(custom.id))
     }
 
@@ -219,10 +219,10 @@ class AppThemeControllerTest {
             isBuiltIn = false,
         )
         assertTrue(controller.registerCustomTheme(custom))
-        assertTrue(controller.selectTheme(AppThemePresets.Ios27Dark.id))
+        assertTrue(controller.selectTheme(AppThemePresets.StandardDark.id))
 
         assertTrue(controller.removeCustomTheme(custom.id))
-        assertEquals(AppThemePresets.Ios27Dark.id, controller.state.value.selectedThemeId)
+        assertEquals(AppThemePresets.StandardDark.id, controller.state.value.selectedThemeId)
     }
 
     @Test
@@ -246,7 +246,7 @@ class AppThemeControllerTest {
 
         val state = controller.state.value
         assertEquals(AppThemePresets.DefaultId, state.selectedThemeId)
-        assertEquals(AppThemePresets.Ios27Light, state.effectiveTheme)
+        assertEquals(AppThemePresets.StandardLight, state.effectiveTheme)
         assertNull(state.glassTintOverride)
         assertNull(state.accentOverride)
         assertNull(state.fontFamilyOverride)
@@ -272,8 +272,8 @@ class AppThemeControllerTest {
         assertEquals(AppFonts.Monospace.id, effective.fontFamilyId)
         assertEquals(1.15f, effective.fontScale)
         assertEquals(AppThemeBackgrounds.WarmPaper.top, effective.colors.backgroundTop)
-        assertEquals("Встроенный пресет не мутируется", 0.45f, AppThemePresets.Ios27Light.glassTint)
-        assertEquals(Color(0xFF007AFF), AppThemePresets.Ios27Light.colors.accent)
+        assertEquals("Встроенный пресет не мутируется", 0.45f, AppThemePresets.StandardLight.glassTint)
+        assertEquals(Color(0xFF007AFF), AppThemePresets.StandardLight.colors.accent)
     }
 
     @Test

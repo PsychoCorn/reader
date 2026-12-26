@@ -1,5 +1,6 @@
 package io.github.psychocorn.reader
 
+import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -47,7 +48,7 @@ class ReaderActivityRobolectricTest {
                     ReaderViewModel.Factory(ReaderAssembly.registry),
                 )[ReaderViewModel::class.java]
                 themeViewModel = ViewModelProvider(activity)[ReaderThemeViewModel::class.java]
-                assertEquals(AppThemePresets.Ios27Light.id, themeViewModel!!.controller.state.value.selectedThemeId)
+                assertEquals(AppThemePresets.StandardLight.id, themeViewModel.controller.state.value.selectedThemeId)
                 viewModel.open(ReaderAssembly.createDemoSource(activity))
                 idleMain()
             }
@@ -60,6 +61,14 @@ class ReaderActivityRobolectricTest {
                 ready.document.descriptor.displayName,
             )
             assertTrue("Поверхность должна быть встроена в настоящий Fragment-хост", containsPlaceholder(initialDecor!!))
+            val placeholder = findPlaceholder(initialDecor)
+            assertNotNull(placeholder)
+            assertEquals(
+                "Заглушка фейковой поверхности должна иметь светлый текст",
+                Color.WHITE,
+                placeholder!!.currentTextColor,
+            )
+            assertNotNull("Заглушка должна иметь собственную тёмную плашку", placeholder.background)
 
             scenario.onActivity {
                 idleMain()
@@ -73,10 +82,10 @@ class ReaderActivityRobolectricTest {
             )
             scenario.onActivity {
                 idleMain()
-                themeViewModel!!.controller.selectTheme(AppThemePresets.Ios27Dark.id)
+                themeViewModel!!.controller.selectTheme(AppThemePresets.StandardDark.id)
                 idleMain()
             }
-            assertEquals(AppThemePresets.Ios27Dark.id, themeViewModel!!.controller.state.value.selectedThemeId)
+            assertEquals(AppThemePresets.StandardDark.id, themeViewModel!!.controller.state.value.selectedThemeId)
 
             scenario.recreate()
             var recreatedActivity: MainActivity? = null
@@ -95,7 +104,7 @@ class ReaderActivityRobolectricTest {
             assertSame("Контроллер оформления должен пережить пересоздание Activity", themeViewModel, recreatedThemeViewModel)
             assertEquals(
                 "Выбранная тема оболочки должна сохраниться после recreate",
-                AppThemePresets.Ios27Dark.id,
+                AppThemePresets.StandardDark.id,
                 recreatedThemeViewModel.controller.state.value.selectedThemeId,
             )
             assertTrue("Новая поверхность должна быть привязана после recreate", containsPlaceholder(secondActivity.window.decorView))
@@ -128,14 +137,19 @@ class ReaderActivityRobolectricTest {
     }
 
     private fun containsPlaceholder(root: View): Boolean {
+        return findPlaceholder(root) != null
+    }
+
+    private fun findPlaceholder(root: View): TextView? {
         if (root is TextView && root.text?.toString()?.startsWith("Фейковая поверхность") == true) {
-            return true
+            return root
         }
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
-                if (containsPlaceholder(root.getChildAt(index))) return true
+                val nested = findPlaceholder(root.getChildAt(index))
+                if (nested != null) return nested
             }
         }
-        return false
+        return null
     }
 }

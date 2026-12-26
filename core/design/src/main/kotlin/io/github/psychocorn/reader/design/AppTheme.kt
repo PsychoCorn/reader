@@ -113,16 +113,17 @@ object AppThemeAccents {
 }
 
 /**
- * Встроенные темы. По умолчанию используется [Ios27Light] — светлая
+ * Встроенные темы. По умолчанию используется [StandardLight] — светлая
  * адаптация уточнённого в iOS 27 Liquid Glass: воздушный фон, молочно-голубое
- * стекло, крупные скругления, системный синий акцент.
+ * стекло, крупные скругления, системный синий акцент. В интерфейсе тема
+ * называется «Стандартная», без упоминания iOS.
  */
 object AppThemePresets {
     const val DEFAULT_GLASS_TINT: Float = 0.45f
 
-    val Ios27Light: AppThemeDefinition = AppThemeDefinition(
-        id = AppThemeId("ios27-light"),
-        displayName = "iOS 27",
+    val StandardLight: AppThemeDefinition = AppThemeDefinition(
+        id = AppThemeId("standard-light"),
+        displayName = "Стандартная",
         isDark = false,
         isBuiltIn = true,
         colors = AppThemePalette(
@@ -147,9 +148,9 @@ object AppThemePresets {
         cornerScale = 1f,
     )
 
-    val Ios27Dark: AppThemeDefinition = AppThemeDefinition(
-        id = AppThemeId("ios27-dark"),
-        displayName = "iOS 27 · тёмная",
+    val StandardDark: AppThemeDefinition = AppThemeDefinition(
+        id = AppThemeId("standard-dark"),
+        displayName = "Стандартная · тёмная",
         isDark = true,
         isBuiltIn = true,
         colors = AppThemePalette(
@@ -174,8 +175,8 @@ object AppThemePresets {
         cornerScale = 1f,
     )
 
-    val builtIns: List<AppThemeDefinition> = listOf(Ios27Light, Ios27Dark)
-    val Default: AppThemeDefinition = Ios27Light
+    val builtIns: List<AppThemeDefinition> = listOf(StandardLight, StandardDark)
+    val Default: AppThemeDefinition = StandardLight
     val DefaultId: AppThemeId = Default.id
 }
 
