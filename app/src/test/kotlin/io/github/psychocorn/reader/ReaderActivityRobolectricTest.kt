@@ -175,6 +175,10 @@ class ReaderActivityRobolectricTest {
                 shadowOf(Looper.getMainLooper()).idleFor(3_000, TimeUnit.MILLISECONDS)
                 idleMain()
                 assertFalse("Через 3 секунды бездействия меню должно свернуться", viewModel.menuExpanded.value)
+                // Хост сжимается только после exit-анимации, поэтому даём
+                // Compose-часам завершить анимационное окно.
+                shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+                idleMain()
                 assertEquals(
                     "В свёрнутом виде Compose-хост занимает только область кнопки",
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -183,6 +187,8 @@ class ReaderActivityRobolectricTest {
                 assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, composeView.layoutParams.width)
 
                 viewModel.toggleMenu()
+                idleMain()
+                shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
                 idleMain()
                 assertTrue(viewModel.menuExpanded.value)
                 assertEquals(

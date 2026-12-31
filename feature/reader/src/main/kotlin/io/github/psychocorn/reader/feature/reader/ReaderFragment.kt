@@ -136,6 +136,7 @@ class ReaderFragment : Fragment() {
                 onMenuInteraction = { viewModel.notifyMenuInteraction() },
                 onMenuHoldChanged = { held -> viewModel.setMenuTimerHeld(held) },
                 onMenuAutoHideChanged = { millis -> viewModel.setMenuAutoHideMillis(millis) },
+                onMenuLayoutExpandedChanged = { expanded -> updateComposeHeight(expanded) },
             )
             ReaderChrome(
                 state = state,
@@ -161,9 +162,6 @@ class ReaderFragment : Fragment() {
                 launch {
                     viewModel.uiState.collect { state -> syncSurface(state) }
                 }
-                launch {
-                    viewModel.menuExpanded.collect { expanded -> updateComposeHeight(expanded) }
-                }
             }
         }
     }
@@ -179,7 +177,9 @@ class ReaderFragment : Fragment() {
     /**
      * В свёрнутом виде Compose-хост занимает только область круглой кнопки,
      * пропуская касания к документу; в раскрытом — весь экран, чтобы ловить
-     * касание вне панели и плавно анимировать меню.
+     * касание вне панели и плавно анимировать меню. Вызывается из Compose
+     * после завершения exit-анимации (а не в начале сворачивания), чтобы
+     * кнопка не смещалась, пока панель ещё исчезает.
      */
     private fun updateComposeHeight(expanded: Boolean) {
         val view = composeView ?: return

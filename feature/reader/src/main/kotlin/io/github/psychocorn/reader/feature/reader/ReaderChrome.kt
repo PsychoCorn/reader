@@ -1,7 +1,7 @@
 package io.github.psychocorn.reader.feature.reader
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +67,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +116,8 @@ data class ReaderChromeCallbacks(
     val onMenuInteraction: () -> Unit = {},
     val onMenuHoldChanged: (Boolean) -> Unit = {},
     val onMenuAutoHideChanged: (Long) -> Unit = {},
+    /** Сообщает хосту, когда он должен занять полный экран или сжаться до кнопки. */
+    val onMenuLayoutExpandedChanged: (Boolean) -> Unit = {},
 )
 
 /**
@@ -143,6 +145,17 @@ fun ReaderChrome(
 ) {
     ReaderDesignTheme(themeState) {
         var designDialogVisible by remember { mutableStateOf(false) }
+        val menuVisibility = remember { MutableTransitionState(menuExpanded) }
+        LaunchedEffect(menuExpanded) {
+            menuVisibility.targetState = menuExpanded
+        }
+        // Во время exit-анимации кнопка и хост ещё остаются в раскрытой
+        // раскладке: иначе кнопка, потеряв fillMaxWidth, прыгает в левый
+        // угол, пока панель ещё анимированно исчезает.
+        val menuLayoutExpanded = menuExpanded || menuVisibility.currentState
+        LaunchedEffect(menuLayoutExpanded) {
+            callbacks.onMenuLayoutExpandedChanged(menuLayoutExpanded)
+        }
         val interactiveCallbacks = callbacks.withMenuInteraction()
         val openDesign = {
             callbacks.onMenuInteraction()
@@ -151,16 +164,20 @@ fun ReaderChrome(
         val scrimInteraction = remember { MutableInteractionSource() }
 
         DisposableEffect(designDialogVisible) {
-            if (designDialogVisible) callbacks.onMenuHoldChanged(true)
+            // Ключ обязательно сохранить в локальной val: onDispose читает
+            // состояние уже после recomposition, и проверка по live-значению
+            // не вызвала бы освобождение при закрытии диалога.
+            val visible = designDialogVisible
+            if (visible) callbacks.onMenuHoldChanged(true)
             onDispose {
-                if (designDialogVisible) callbacks.onMenuHoldChanged(false)
+                if (visible) callbacks.onMenuHoldChanged(false)
             }
         }
 
         Box(
             modifier = modifier
                 .then(
-                    if (menuExpanded) {
+                    if (menuLayoutExpanded) {
                         Modifier.fillMaxSize()
                     } else {
                         Modifier.wrapContentWidth(Alignment.End)
@@ -182,7 +199,7 @@ fun ReaderChrome(
             Column(
                 modifier = Modifier
                     .then(
-                        if (menuExpanded) {
+                        if (menuLayoutExpanded) {
                             Modifier.fillMaxWidth()
                         } else {
                             Modifier.wrapContentWidth(Alignment.End)
@@ -191,23 +208,8 @@ fun ReaderChrome(
                     .statusBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .then(if (menuExpanded) Modifier.fillMaxWidth() else Modifier)
-                        .height(48.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MenuCornerButton(
-                        expanded = menuExpanded,
-                        onClick = {
-                            callbacks.onMenuInteraction()
-                            callbacks.onMenuToggle()
-                        },
-                    )
-                }
                 AnimatedVisibility(
-                    visible = menuExpanded,
+                    visibleState = menuVisibility,
                     enter = fadeIn(tween(180)) +
                         expandVertically(tween(240), expandFrom = Alignment.Top) +
                         scaleIn(
@@ -225,7 +227,6 @@ fun ReaderChrome(
                 ) {
                     GlassPanel(
                         modifier = Modifier
-                            .padding(top = 6.dp)
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
                                     while (true) {
@@ -243,6 +244,36 @@ fun ReaderChrome(
                         }
                     }
                 }
+            }
+            // В раскрытом меню кнопки нет: оно занимает верхнюю часть экрана
+            // без пустой полосы над панелью, а сворачивается касанием снаружи
+            // или таймером. Круглая кнопка — прямой потомок корня и появляется
+            // только после exit-анимации, когда меню уже свёрнуто.
+            AnimatedVisibility(
+                visible = !menuLayoutExpanded,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, end = 10.dp, bottom = 8.dp),
+                enter = fadeIn(tween(180)) +
+                    scaleIn(
+                        animationSpec = tween(180),
+                        initialScale = 0.8f,
+                        transformOrigin = TransformOrigin(1f, 0f),
+                    ),
+                exit = fadeOut(tween(100)) +
+                    scaleOut(
+                        animationSpec = tween(100),
+                        targetScale = 0.8f,
+                        transformOrigin = TransformOrigin(1f, 0f),
+                    ),
+            ) {
+                MenuCornerButton(
+                    onClick = {
+                        callbacks.onMenuInteraction()
+                        callbacks.onMenuToggle()
+                    },
+                )
             }
         }
 
@@ -284,27 +315,18 @@ private fun ReaderChromeCallbacks.withMenuInteraction(): ReaderChromeCallbacks =
     onMenuAutoHideChanged = { value -> onMenuInteraction(); onMenuAutoHideChanged(value) },
 )
 
-/**
- * Круглая стеклянная кнопка в верхнем углу. Когда меню раскрыто, шеврон
- * смотрит вверх (свернуть); когда свёрнуто — вниз (раскрыть). Поворот
- * анимируется.
- */
+/** Круглая стеклянная кнопка в верхнем углу; показывается только у свёрнутого меню. */
 @Composable
 private fun MenuCornerButton(
-    expanded: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val theme = LocalAppTheme.current
     val glass = remember(theme) { theme.glassColors() }
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220),
-        label = "menuCornerChevron",
-    )
     val interaction = remember { MutableInteractionSource() }
     val shape = CircleShape
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(48.dp)
             .clip(shape)
             .background(
@@ -321,15 +343,13 @@ private fun MenuCornerButton(
                 onClick = onClick,
             )
             .semantics {
-                contentDescription = if (expanded) "Свернуть меню" else "Открыть меню"
+                contentDescription = "Открыть меню"
             }
             .padding(13.dp),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = rotation },
+            modifier = Modifier.fillMaxSize(),
         ) {
             val color = theme.colors.onSurface
             val stroke = 2.2.dp.toPx()
@@ -571,10 +591,12 @@ private fun ReadyControls(
     var settingsVisible by remember { mutableStateOf(false) }
     var pageInput by remember { mutableStateOf("") }
 
-    DisposableEffect(tocVisible) {
-        if (tocVisible) callbacks.onMenuHoldChanged(true)
+    val menuShouldStayOpen = tocVisible || (settingsVisible && actions.showSettings)
+    DisposableEffect(menuShouldStayOpen) {
+        val held = menuShouldStayOpen
+        if (held) callbacks.onMenuHoldChanged(true)
         onDispose {
-            if (tocVisible) callbacks.onMenuHoldChanged(false)
+            if (held) callbacks.onMenuHoldChanged(false)
         }
     }
 

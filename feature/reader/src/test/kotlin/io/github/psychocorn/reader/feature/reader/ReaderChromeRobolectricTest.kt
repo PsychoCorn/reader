@@ -1,9 +1,11 @@
 package io.github.psychocorn.reader.feature.reader
 
+import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
@@ -46,6 +48,7 @@ import io.github.psychocorn.reader.rendering.api.model.RenderCapabilities
 import io.github.psychocorn.reader.rendering.api.model.RenderPreferences
 import io.github.psychocorn.reader.rendering.api.model.TocEntry
 import io.github.psychocorn.reader.rendering.api.model.ZoomMode
+import io.github.psychocorn.reader.rendering.api.registry.RendererRegistry
 import io.github.psychocorn.reader.rendering.api.session.RenderState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +58,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -305,7 +310,7 @@ class ReaderChromeRobolectricTest {
     }
 
     @Test
-    fun menuCornerButtonTogglesPanelWithAnimationAndOutsideTapRequestsHide() {
+    fun menuButtonAppearsOnlyWhenCollapsedAndOutsideTapHidesPanel() {
         var expanded by mutableStateOf(true)
         var outsideTaps = 0
         var interactions = 0
@@ -327,33 +332,79 @@ class ReaderChromeRobolectricTest {
         }
 
         compose.onNodeWithText("Оформление").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Свернуть меню").assertIsDisplayed().performClick()
-        compose.waitForIdle()
-        assertFalse("Круглая кнопка должна сворачивать меню", expanded)
-        compose.onNodeWithText("Оформление").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Открыть меню").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Свернуть меню").assertDoesNotExist()
 
-        compose.onNodeWithContentDescription("Открыть меню").assertIsDisplayed().performClick()
-        compose.waitForIdle()
-        assertTrue("Та же кнопка должна раскрывать меню", expanded)
-        compose.onNodeWithText("Оформление").assertIsDisplayed()
-
-        val interactionsBeforeOutsideTap = interactions
         compose.onRoot().performTouchInput {
             click(Offset(width / 2f, height - 10f))
         }
         compose.waitForIdle()
         assertEquals(1, outsideTaps)
         assertFalse("Касание вне панели скрывает меню сразу", expanded)
+        compose.onNodeWithText("Оформление").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Открыть меню").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Открыть меню").performClick()
         compose.waitForIdle()
+        assertTrue("Круглая кнопка должна раскрывать меню", expanded)
+        compose.onNodeWithText("Оформление").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Открыть меню").assertDoesNotExist()
+
+        val interactionsBefore = interactions
         compose.onNodeWithText("Оформление").performClick()
         assertTrue(
             "Нажатие на действие меню должно отмечаться как взаимодействие",
-            interactions > interactionsBeforeOutsideTap,
+            interactions > interactionsBefore,
         )
         assertEquals("Клик внутри панели не должен срабатывать как клик снаружи", 1, outsideTaps)
         assertTrue("Клик внутри панели не должен сворачивать меню", expanded)
+    }
+
+    @Test
+    fun cornerButtonStaysAtRightDuringCollapseAnimationAndAfterHostShrinks() {
+        var expanded by mutableStateOf(true)
+        compose.setContent {
+            ReaderChrome(
+                state = ReaderUiState.Idle,
+                menuExpanded = expanded,
+                callbacks = ReaderChromeCallbacks(
+                    onOpenDemo = {},
+                    onMenuOutsideTap = { expanded = false },
+                ),
+            )
+        }
+        compose.waitForIdle()
+        val expandedRootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            click(Offset(width / 2f, height - 10f))
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(80)
+        compose.waitForIdle()
+
+        val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        assertTrue(
+            "На середине exit-анимации корень ещё должен занимать раскрытую ширину",
+            rootWidth >= expandedRootWidth * 0.95f,
+        )
+        compose.onNodeWithContentDescription("Открыть меню").assertDoesNotExist()
+        assertFalse(expanded)
+
+        compose.mainClock.advanceTimeBy(300)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        val collapsedRootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val finalButton = compose.onNodeWithContentDescription("Открыть меню").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "После exit-анимации корень должен сжаться до области кнопки",
+            collapsedRootWidth < expandedRootWidth * 0.5f,
+        )
+        assertTrue(
+            "После сворачивания кнопка должна остаться справа в уменьшенном хосте",
+            finalButton.right > collapsedRootWidth * 0.8f,
+        )
     }
 
     @Test
@@ -375,6 +426,133 @@ class ReaderChromeRobolectricTest {
             "Text без явного цвета в тёмной теме должен получать светлый onSurface",
             Color(0xFFF5F7FB),
             capturedContentColor,
+        )
+    }
+
+    @Test
+    fun menuTimerPausesDuringDesignDialogAndResumesAfterDismiss() {
+        val viewModel = ReaderViewModel(RendererRegistry(emptyList(), emptyList()))
+
+        compose.setContent {
+            val expanded by viewModel.menuExpanded.collectAsState()
+            val autoHideMillis by viewModel.menuAutoHideMillis.collectAsState()
+            ReaderChrome(
+                state = ReaderUiState.Idle,
+                menuExpanded = expanded,
+                menuAutoHideMillis = autoHideMillis,
+                callbacks = ReaderChromeCallbacks(
+                    onOpenDemo = {},
+                    onMenuToggle = viewModel::toggleMenu,
+                    onMenuOutsideTap = viewModel::collapseMenu,
+                    onMenuInteraction = viewModel::notifyMenuInteraction,
+                    onMenuHoldChanged = viewModel::setMenuTimerHeld,
+                    onMenuAutoHideChanged = viewModel::setMenuAutoHideMillis,
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Оформление").performClick()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        compose.waitForIdle()
+        assertTrue("Пока открыт диалог, меню не должно сворачиваться", viewModel.menuExpanded.value)
+
+        compose.onNodeWithText("Готово").performClick()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(1_500, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertTrue("После закрытия диалога таймер должен снова работать", viewModel.menuExpanded.value)
+        shadowOf(Looper.getMainLooper()).idleFor(1_600, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertFalse("Через 3 секунды после закрытия диалога меню должно свернуться", viewModel.menuExpanded.value)
+
+        compose.onNodeWithContentDescription("Открыть меню").performClick()
+        compose.waitForIdle()
+        assertTrue(viewModel.menuExpanded.value)
+        shadowOf(Looper.getMainLooper()).idleFor(3_000, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertFalse("Ручное раскрытие снова запускает таймер", viewModel.menuExpanded.value)
+    }
+
+    @Test
+    fun menuTimerSurvivesOpeningAndClosingInlineDocumentSettings() {
+        val viewModel = ReaderViewModel(RendererRegistry(emptyList(), emptyList()))
+        val ready = readyStateWithSettings()
+
+        compose.setContent {
+            val expanded by viewModel.menuExpanded.collectAsState()
+            val autoHideMillis by viewModel.menuAutoHideMillis.collectAsState()
+            ReaderChrome(
+                state = ready,
+                menuExpanded = expanded,
+                menuAutoHideMillis = autoHideMillis,
+                callbacks = ReaderChromeCallbacks(
+                    onMenuToggle = viewModel::toggleMenu,
+                    onMenuOutsideTap = viewModel::collapseMenu,
+                    onMenuInteraction = viewModel::notifyMenuInteraction,
+                    onMenuHoldChanged = viewModel::setMenuTimerHeld,
+                    onMenuAutoHideChanged = viewModel::setMenuAutoHideMillis,
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Настройки").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Тема документа").assertIsDisplayed()
+        shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+        compose.waitForIdle()
+        assertTrue("Пока открыты встроенные настройки, меню не должно сворачиваться", viewModel.menuExpanded.value)
+
+        compose.onNodeWithText("Скрыть настройки").performClick()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(1_500, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertTrue("После закрытия настроек таймер должен снова работать", viewModel.menuExpanded.value)
+        shadowOf(Looper.getMainLooper()).idleFor(1_600, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertFalse("После закрытия настроек меню должно свернуться по таймеру", viewModel.menuExpanded.value)
+
+        compose.onNodeWithContentDescription("Открыть меню").performClick()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(3_000, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+        assertFalse("После ручного раскрытия таймер должен работать", viewModel.menuExpanded.value)
+    }
+
+    private fun readyStateWithSettings(): ReaderUiState.Ready {
+        val documentId = DocumentId("menu-settings")
+        val capabilities = RenderCapabilities(
+            layout = LayoutKind.FLOW,
+            navigation = emptySet(),
+            toc = false,
+            selection = false,
+            search = false,
+            zoom = emptySet(),
+            appearance = setOf(AppearanceOption.THEME),
+            pageJump = false,
+            stepNavigation = false,
+        )
+        val document = RenderedDocument(
+            descriptor = DocumentDescriptor(documentId, "menu-settings.fake", DocumentFormat.TXT, 10),
+            title = "Меню и настройки",
+            authors = emptyList(),
+            capabilities = capabilities,
+            toc = emptyList(),
+        )
+        val renderState = RenderState(
+            phase = RenderState.Phase.READY,
+            progress = ReadingProgress.Fraction(0.5),
+            preferences = RenderPreferences(),
+        )
+        return ReaderUiState.Ready(
+            document = document,
+            title = document.title!!,
+            locator = Locator(documentId, PositionAnchor.Flow("fake-flow", null, "position"), 0.5),
+            progress = renderState.progress,
+            preferences = renderState.preferences,
+            actions = ReaderActions.from(document, renderState),
         )
     }
 }

@@ -54,7 +54,9 @@ class ReaderViewModel(
     private var selectedText: String? = null
     private var pendingExternalLink: String? = null
     private var menuAutoHideJob: Job? = null
-    private var menuTimerHeld: Boolean = false
+    private var menuHoldCount: Int = 0
+    private val menuTimerHeld: Boolean
+        get() = menuHoldCount > 0
 
     init {
         scheduleMenuAutoHide()
@@ -207,13 +209,22 @@ class ReaderViewModel(
     }
 
     /**
-     * Удерживает меню раскрытым, пока открыт модальный диалог (оглавление,
-     * оформление), чтобы таймер не свернул панель под диалогом.
+     * Удерживает меню раскрытым, пока открыт диалог или встроенные настройки.
+     * Запросы могут накладываться друг на друга (например, настройки открыты,
+     * поверх них открыто оглавление), поэтому удержания считаются: каждый
+     * вызов с `true` должен получить парный `false`. Когда счётчик возвращается
+     * к нулю, таймер запускается заново со свежей задержкой.
      */
     fun setMenuTimerHeld(held: Boolean) {
-        if (menuTimerHeld == held) return
-        menuTimerHeld = held
-        if (held) {
+        val wasHeld = menuTimerHeld
+        menuHoldCount = if (held) {
+            menuHoldCount + 1
+        } else {
+            (menuHoldCount - 1).coerceAtLeast(0)
+        }
+        val isHeld = menuTimerHeld
+        if (wasHeld == isHeld) return
+        if (isHeld) {
             menuAutoHideJob?.cancel()
             menuAutoHideJob = null
         } else {

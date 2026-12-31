@@ -459,6 +459,30 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun overlappingMenuHoldRequestsKeepTimerPausedUntilLastRelease() = viewModelTest {
+        val viewModel = harness().viewModel
+
+        viewModel.setMenuTimerHeld(true)
+        viewModel.setMenuTimerHeld(true)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(viewModel.menuExpanded.value)
+
+        viewModel.setMenuTimerHeld(false)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue("Второе удержание всё ещё должно блокировать таймер", viewModel.menuExpanded.value)
+
+        viewModel.setMenuTimerHeld(false)
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue(viewModel.menuExpanded.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse("После последнего освобождения таймер должен запуститься заново", viewModel.menuExpanded.value)
+    }
+
+    @Test
     fun menuCollapsesImmediatelyOutsideAndTogglesByCornerButton() = viewModelTest {
         val viewModel = harness().viewModel
 
