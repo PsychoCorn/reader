@@ -13,4 +13,5 @@ enum class DocumentFormat {
     DOCX,
     HTML,
     TXT,
+    MD,
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,8 +43,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -82,6 +85,7 @@ import io.github.psychocorn.reader.design.AppThemeLimits
 import io.github.psychocorn.reader.design.AppThemeState
 import io.github.psychocorn.reader.design.ReaderDesignTheme
 import io.github.psychocorn.reader.design.LocalAppTheme
+import io.github.psychocorn.reader.design.buttonFillColor
 import io.github.psychocorn.reader.design.glassColors
 import io.github.psychocorn.reader.rendering.api.model.Locator
 import io.github.psychocorn.reader.rendering.api.model.ReadingProgress
@@ -100,10 +104,11 @@ data class ReaderChromeCallbacks(
     val onTextScaleChange: (Float) -> Unit = {},
     val onClearSelection: () -> Unit = {},
     val onDismissExternalLink: () -> Unit = {},
-    val onOpenDemo: (() -> Unit)? = null,
+    val onOpenDocument: (() -> Unit)? = null,
     // Оформление оболочки, а не документа.
     val onAppThemeSelected: (AppThemeId) -> Unit = {},
     val onGlassTintChanged: (Float?) -> Unit = {},
+    val onButtonTintChanged: (Float?) -> Unit = {},
     val onAccentChanged: (Color?) -> Unit = {},
     val onFontFamilySelected: (AppFontId?) -> Unit = {},
     val onFontScaleChanged: (Float?) -> Unit = {},
@@ -298,7 +303,7 @@ private fun ReaderChromeCallbacks.withMenuInteraction(): ReaderChromeCallbacks =
     onTextScaleChange = { scale -> onMenuInteraction(); onTextScaleChange(scale) },
     onClearSelection = { onMenuInteraction(); onClearSelection() },
     onDismissExternalLink = { onMenuInteraction(); onDismissExternalLink() },
-    onOpenDemo = onOpenDemo?.let { action ->
+    onOpenDocument = onOpenDocument?.let { action ->
         {
             onMenuInteraction()
             action()
@@ -306,6 +311,7 @@ private fun ReaderChromeCallbacks.withMenuInteraction(): ReaderChromeCallbacks =
     },
     onAppThemeSelected = { id -> onMenuInteraction(); onAppThemeSelected(id) },
     onGlassTintChanged = { value -> onMenuInteraction(); onGlassTintChanged(value) },
+    onButtonTintChanged = { value -> onMenuInteraction(); onButtonTintChanged(value) },
     onAccentChanged = { color -> onMenuInteraction(); onAccentChanged(color) },
     onFontFamilySelected = { id -> onMenuInteraction(); onFontFamilySelected(id) },
     onFontScaleChanged = { value -> onMenuInteraction(); onFontScaleChanged(value) },
@@ -323,16 +329,14 @@ private fun MenuCornerButton(
 ) {
     val theme = LocalAppTheme.current
     val glass = remember(theme) { theme.glassColors() }
+    val fill = remember(theme) { theme.buttonFillColor() }
     val interaction = remember { MutableInteractionSource() }
     val shape = CircleShape
     Box(
         modifier = modifier
             .size(48.dp)
             .clip(shape)
-            .background(
-                Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)),
-                shape,
-            )
+            .background(fill, shape)
             .border(
                 BorderStroke(1.dp, Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom))),
                 shape,
@@ -429,7 +433,7 @@ private fun IdleChrome(callbacks: ReaderChromeCallbacks, onOpenDesign: () -> Uni
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(
+            GlassOutlinedButton(
                 onClick = onOpenDesign,
                 contentPadding = compactButtonPadding(),
             ) {
@@ -438,15 +442,15 @@ private fun IdleChrome(callbacks: ReaderChromeCallbacks, onOpenDesign: () -> Uni
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Каркас читалки готов к проверке контракта. " +
-                "Реальные форматы и выбор файла в этот этап не входят.",
+            "Выберите локальный документ: PDF, EPUB, FB2, DOCX, HTML или TXT. " +
+                "Файл копируется во временное хранилище и открывается офлайн.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        callbacks.onOpenDemo?.let { openDemo ->
+        callbacks.onOpenDocument?.let { openDocument ->
             Spacer(Modifier.height(12.dp))
-            Button(onClick = openDemo) {
-                Text("Открыть демонстрационный документ")
+            Button(onClick = openDocument) {
+                Text("Открыть файл")
             }
         }
     }
@@ -484,7 +488,7 @@ private fun FailedChrome(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(
+            GlassOutlinedButton(
                 onClick = onOpenDesign,
                 contentPadding = compactButtonPadding(),
             ) {
@@ -493,10 +497,13 @@ private fun FailedChrome(
         }
         Spacer(Modifier.height(4.dp))
         Text(failureMessage(state.reason), style = MaterialTheme.typography.bodyMedium)
-        callbacks.onOpenDemo?.let { openDemo ->
+        callbacks.onOpenDocument?.let { openDocument ->
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = openDemo) {
-                Text("Открыть демонстрационный документ")
+            GlassOutlinedButton(
+                onClick = openDocument,
+                contentPadding = compactButtonPadding(),
+            ) {
+                Text("Открыть другой файл")
             }
         }
     }
@@ -607,23 +614,25 @@ private fun ReadyControls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (actions.showStepNavigation) {
-                OutlinedButton(
+                GlassOutlinedButton(
                     onClick = callbacks.onGoBackward,
                     enabled = actions.canGoBackward,
                     contentPadding = compactButtonPadding(),
+                    modifier = Modifier.semantics { contentDescription = "Назад" },
                 ) {
-                    Text("Назад")
+                    Text("<")
                 }
                 Button(
                     onClick = callbacks.onGoForward,
                     enabled = actions.canGoForward,
                     contentPadding = compactButtonPadding(),
+                    modifier = Modifier.semantics { contentDescription = "Вперёд" },
                 ) {
-                    Text("Вперёд")
+                    Text(">")
                 }
             }
             if (actions.showToc) {
-                OutlinedButton(
+                GlassOutlinedButton(
                     onClick = {
                         callbacks.onMenuInteraction()
                         tocVisible = true
@@ -634,7 +643,7 @@ private fun ReadyControls(
                 }
             }
             if (actions.showSettings) {
-                OutlinedButton(
+                GlassOutlinedButton(
                     onClick = {
                         callbacks.onMenuInteraction()
                         settingsVisible = !settingsVisible
@@ -644,11 +653,19 @@ private fun ReadyControls(
                     Text(if (settingsVisible) "Скрыть настройки" else "Настройки")
                 }
             }
-            OutlinedButton(
+            GlassOutlinedButton(
                 onClick = onOpenDesign,
                 contentPadding = compactButtonPadding(),
             ) {
                 Text("Оформление")
+            }
+            callbacks.onOpenDocument?.let { openDocument ->
+                GlassOutlinedButton(
+                    onClick = openDocument,
+                    contentPadding = compactButtonPadding(),
+                ) {
+                    Text("Открыть файл")
+                }
             }
         }
 
@@ -723,6 +740,7 @@ private fun SettingsControls(
                         onClick = { callbacks.onThemeSelected(theme) },
                         label = { Text(themeLabel(theme)) },
                         shape = CircleShape,
+                        colors = glassFilterChipColors(),
                     )
                 }
             }
@@ -738,14 +756,14 @@ private fun SettingsControls(
                     "Размер текста: ${(preferences.textScale * 100).roundToInt()}%",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedButton(
+                GlassOutlinedButton(
                     onClick = { callbacks.onTextScaleChange((step - 1).coerceAtLeast(MIN_TEXT_STEP) / 10f) },
                     enabled = step > MIN_TEXT_STEP,
                     contentPadding = compactButtonPadding(),
                 ) {
                     Text("A−")
                 }
-                OutlinedButton(
+                GlassOutlinedButton(
                     onClick = { callbacks.onTextScaleChange((step + 1).coerceAtMost(MAX_TEXT_STEP) / 10f) },
                     enabled = step < MAX_TEXT_STEP,
                     contentPadding = compactButtonPadding(),
@@ -785,13 +803,14 @@ private fun DesignSettingsDialog(
                             onClick = { callbacks.onAppThemeSelected(item.id) },
                             label = { Text(item.displayName) },
                             shape = CircleShape,
+                            colors = glassFilterChipColors(),
                         )
                     }
                 }
 
-                SectionLabel("Стекло: ${(theme.glassTint * 100).roundToInt()}% тонировки")
+                SectionLabel("Стекло меню: ${(theme.glassTint * 100).roundToInt()}% тонировки")
                 Text(
-                    "От почти прозрачного до полностью тонированного",
+                    "Плотность стеклянной панели под кнопками и текстом меню.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -806,6 +825,23 @@ private fun DesignSettingsDialog(
                     ResetRowButton("Вернуть стекло темы") { callbacks.onGlassTintChanged(null) }
                 }
 
+                SectionLabel("Кнопки меню: ${(theme.buttonTint * 100).roundToInt()}% тонировки")
+                Text(
+                    "Фон контурных кнопок, переключателей и круглой кнопки-шеврона; акцентные кнопки остаются акцентными.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = theme.buttonTint,
+                    onValueChange = { callbacks.onButtonTintChanged(it) },
+                    valueRange = 0f..1f,
+                    steps = 19,
+                    modifier = Modifier.semantics { contentDescription = "Тонировка кнопок" },
+                )
+                if (themeState.buttonTintOverride != null) {
+                    ResetRowButton("Вернуть кнопки темы") { callbacks.onButtonTintChanged(null) }
+                }
+
                 SectionLabel("Акцент")
                 OptionRow {
                     AppThemeAccents.options.forEach { option ->
@@ -814,6 +850,7 @@ private fun DesignSettingsDialog(
                             onClick = { callbacks.onAccentChanged(option.color) },
                             label = { Text(option.displayName) },
                             shape = CircleShape,
+                            colors = glassFilterChipColors(),
                             leadingIcon = {
                                 Box(
                                     Modifier
@@ -837,6 +874,7 @@ private fun DesignSettingsDialog(
                             onClick = { callbacks.onFontFamilySelected(font.id) },
                             label = { Text(font.displayName) },
                             shape = CircleShape,
+                            colors = glassFilterChipColors(),
                         )
                     }
                 }
@@ -874,6 +912,7 @@ private fun DesignSettingsDialog(
                                 },
                                 label = { Text(option.displayName) },
                                 shape = CircleShape,
+                                colors = glassFilterChipColors(),
                             )
                         }
                 }
@@ -894,6 +933,7 @@ private fun DesignSettingsDialog(
                             onClick = { callbacks.onMenuAutoHideChanged(option.millis) },
                             label = { Text(option.label) },
                             shape = CircleShape,
+                            colors = glassFilterChipColors(),
                         )
                     }
                 }
@@ -1007,6 +1047,42 @@ private fun TocDialog(
 private fun compactButtonPadding() = PaddingValues(
     horizontal = 12.dp,
     vertical = 6.dp,
+)
+
+/**
+ * Контурная кнопка оболочки с фоном из отдельной тонировки кнопок.
+ *
+ * Material3 по умолчанию делает фон `OutlinedButton` прозрачным; поверх
+ * полупрозрачной панели меню тогда просвечивает текст документа. Здесь фон
+ * берётся из [buttonFillColor], а заполненные акцентные `Button` остаются
+ * акцентными и не зависят от этой настройки.
+ */
+@Composable
+private fun GlassOutlinedButton(
+    onClick: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val fill = LocalAppTheme.current.buttonFillColor()
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        contentPadding = contentPadding,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = fill,
+            disabledContainerColor = fill,
+        ),
+        content = content,
+    )
+}
+
+/** Переключатели и чипы поверх содержимого используют ту же тонировку кнопок. */
+@Composable
+private fun glassFilterChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = LocalAppTheme.current.buttonFillColor(),
 )
 
 private fun themeLabel(theme: ReaderTheme): String = when (theme) {

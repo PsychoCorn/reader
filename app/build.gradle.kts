@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "io.github.psychocorn.reader"
     compileSdk = 37
+    compileSdkExtension = 19
 
     defaultConfig {
         applicationId = "io.github.psychocorn.reader"
@@ -31,6 +32,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 }
 
@@ -41,15 +43,23 @@ kotlin {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":feature:reader"))
     implementation(project(":rendering:api"))
-    // На этапе 1 это единственная реализация движка. Она регистрируется только
-    // здесь, в точке сборки графа; UI и rendering:api её не импортируют.
-    implementation(project(":testing:rendering"))
+    implementation(project(":rendering:pdf"))
+    implementation(project(":rendering:epub"))
+    implementation(project(":rendering:docx"))
+    implementation(project(":rendering:fb2"))
+    implementation(project(":rendering:html"))
+    implementation(project(":rendering:txt"))
+    implementation(project(":rendering:markdown"))
+    implementation(project(":rendering:webflow"))
+    implementation(project(":platform:documents"))
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(libs.junit)
+    testImplementation(project(":testing:rendering"))
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui)
     testImplementation(libs.androidx.compose.ui.test.junit4)

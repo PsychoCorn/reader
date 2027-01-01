@@ -134,8 +134,10 @@ class ReaderChromeRobolectricTest {
         compose.onNodeWithText("Прочитано 50%").assertIsDisplayed()
         compose.onNodeWithText("Оглавление").assertIsDisplayed()
         compose.onNodeWithText("Настройки").assertIsDisplayed()
-        compose.onNodeWithText("Вперёд").assertIsEnabled()
-        compose.onNodeWithText("Назад").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Вперёд").assertIsEnabled()
+        compose.onNodeWithContentDescription("Назад").assertIsNotEnabled()
+        compose.onNodeWithText(">").assertIsDisplayed()
+        compose.onNodeWithText("<").assertIsDisplayed()
         compose.onNodeWithText("Перейти").assertDoesNotExist()
         compose.onNodeWithText("Страница").assertDoesNotExist()
 
@@ -198,8 +200,8 @@ class ReaderChromeRobolectricTest {
         compose.onNodeWithText("Перейти").assertIsNotEnabled()
         compose.onNodeWithText("Оглавление").assertDoesNotExist()
         compose.onNodeWithText("Настройки").assertDoesNotExist()
-        compose.onNodeWithText("Вперёд").assertDoesNotExist()
-        compose.onNodeWithText("Назад").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Вперёд").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
 
         compose.onNode(hasSetTextAction()).performTextInput("4")
         compose.onNodeWithText("Перейти").assertIsEnabled().performClick()
@@ -227,6 +229,10 @@ class ReaderChromeRobolectricTest {
                     },
                     onGlassTintChanged = { value ->
                         controller.setGlassTint(value)
+                        sync()
+                    },
+                    onButtonTintChanged = { value ->
+                        controller.setButtonTint(value)
                         sync()
                     },
                     onAccentChanged = { color ->
@@ -260,11 +266,13 @@ class ReaderChromeRobolectricTest {
 
         compose.onNodeWithText("Оформление").assertIsDisplayed().performClick()
         compose.onNodeWithText("Тема приложения").assertIsDisplayed()
-        compose.onNodeWithText("Стекло: 45% тонировки").assertIsDisplayed()
+        compose.onNodeWithText("Стекло меню: 45% тонировки").assertIsDisplayed()
+        compose.onNodeWithText("Кнопки меню: 85% тонировки").assertIsDisplayed()
 
         compose.onNodeWithText("Стандартная · тёмная").assertIsDisplayed().performClick()
         assertEquals(AppThemePresets.StandardDark.id, designState.selectedThemeId)
-        compose.onNodeWithText("Стекло: 52% тонировки").assertIsDisplayed()
+        compose.onNodeWithText("Стекло меню: 52% тонировки").assertIsDisplayed()
+        compose.onNodeWithText("Кнопки меню: 85% тонировки").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Тонировка стекла")
             .performScrollTo()
@@ -273,6 +281,19 @@ class ReaderChromeRobolectricTest {
             }
         val glassOverride = designState.glassTintOverride
         assertTrue("Тонировка должна измениться через Slider", glassOverride != null && abs(glassOverride - 0.7f) <= 0.051f)
+
+        compose.onNodeWithContentDescription("Тонировка кнопок")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { setProgress ->
+                assertTrue("Slider кнопок должен принять новое значение", setProgress(0.95f))
+            }
+        val buttonOverride = designState.buttonTintOverride
+        assertTrue("Тонировка кнопок должна измениться через отдельный Slider", buttonOverride != null && buttonOverride in 0.899f..1f)
+        assertEquals("Тонировка кнопок не меняет тонировку стекла", glassOverride, designState.glassTintOverride)
+
+        compose.onNodeWithText("Вернуть кнопки темы").performScrollTo().assertIsDisplayed().performClick()
+        assertNull(designState.buttonTintOverride)
+        compose.onNodeWithText("Кнопки меню: 85% тонировки").performScrollTo().assertIsDisplayed()
 
         compose.onNodeWithText("Розовый").performScrollTo().assertIsDisplayed().performClick()
         val pink = AppThemeAccents.options.first { it.id == "pink" }.color
@@ -300,6 +321,7 @@ class ReaderChromeRobolectricTest {
         assertEquals(AppThemePresets.DefaultId, designState.selectedThemeId)
         assertEquals(AppThemePresets.StandardLight, designState.effectiveTheme)
         assertNull(designState.glassTintOverride)
+        assertNull(designState.buttonTintOverride)
         assertNull(designState.accentOverride)
         assertNull(designState.fontFamilyOverride)
         assertNull(designState.fontScaleOverride)
@@ -320,7 +342,7 @@ class ReaderChromeRobolectricTest {
                 state = ReaderUiState.Idle,
                 menuExpanded = expanded,
                 callbacks = ReaderChromeCallbacks(
-                    onOpenDemo = {},
+                    onOpenDocument = {},
                     onMenuToggle = { expanded = !expanded },
                     onMenuOutsideTap = {
                         outsideTaps += 1
@@ -368,7 +390,7 @@ class ReaderChromeRobolectricTest {
                 state = ReaderUiState.Idle,
                 menuExpanded = expanded,
                 callbacks = ReaderChromeCallbacks(
-                    onOpenDemo = {},
+                    onOpenDocument = {},
                     onMenuOutsideTap = { expanded = false },
                 ),
             )
@@ -441,7 +463,7 @@ class ReaderChromeRobolectricTest {
                 menuExpanded = expanded,
                 menuAutoHideMillis = autoHideMillis,
                 callbacks = ReaderChromeCallbacks(
-                    onOpenDemo = {},
+                    onOpenDocument = {},
                     onMenuToggle = viewModel::toggleMenu,
                     onMenuOutsideTap = viewModel::collapseMenu,
                     onMenuInteraction = viewModel::notifyMenuInteraction,

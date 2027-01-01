@@ -1,0 +1,201 @@
+:root {
+  --reader-font-size: 18px;
+  --reader-text-scale: 1;
+  --reader-line-height: 1.5;
+  --reader-margin: 18px;
+  --reader-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --reader-bg: #ffffff;
+  --reader-fg: #1b1b1f;
+  --reader-muted: #5f6368;
+  --reader-accent: #2f6fe4;
+  --reader-code-bg: #f1f3f4;
+  --reader-quote-border: #c7c7cc;
+  --reader-table-border: #c7c7cc;
+}
+
+html.theme-light {
+  --reader-bg: #ffffff;
+  --reader-fg: #1b1b1f;
+  --reader-muted: #5f6368;
+  --reader-accent: #2f6fe4;
+  --reader-code-bg: #f1f3f4;
+  --reader-quote-border: #c7c7cc;
+  --reader-table-border: #c7c7cc;
+}
+
+html.theme-sepia {
+  --reader-bg: #f4ecd8;
+  --reader-fg: #3b2f21;
+  --reader-muted: #6d5d49;
+  --reader-accent: #8a5a24;
+  --reader-code-bg: #e9dfc6;
+  --reader-quote-border: #b8a888;
+  --reader-table-border: #b8a888;
+}
+
+html.theme-dark {
+  --reader-bg: #121316;
+  --reader-fg: #e6e6e6;
+  --reader-muted: #a8abb2;
+  --reader-accent: #8ab4f8;
+  --reader-code-bg: #24262b;
+  --reader-quote-border: #4a4d55;
+  --reader-table-border: #4a4d55;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--reader-bg);
+  color: var(--reader-fg);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--reader-font-family);
+  font-size: calc(var(--reader-font-size) * var(--reader-text-scale));
+  line-height: var(--reader-line-height);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#reader-root {
+  box-sizing: border-box;
+  padding: var(--reader-margin);
+  padding-bottom: calc(var(--reader-margin) + 65vh);
+  max-width: 100%;
+}
+
+#reader-root p,
+#reader-root blockquote,
+#reader-root li,
+#reader-root dd,
+#reader-root dt {
+  margin: 0 0 0.8em 0;
+}
+
+#reader-root h1,
+#reader-root h2,
+#reader-root h3,
+#reader-root h4,
+#reader-root h5,
+#reader-root h6 {
+  line-height: 1.25;
+  margin: 1.2em 0 0.6em 0;
+  color: var(--reader-fg);
+}
+
+#reader-root h1 { font-size: 1.6em; }
+#reader-root h2 { font-size: 1.38em; }
+#reader-root h3 { font-size: 1.2em; }
+#reader-root h4 { font-size: 1.08em; }
+#reader-root h5, #reader-root h6 { font-size: 1em; }
+
+#reader-root a {
+  color: var(--reader-accent);
+  text-decoration: underline;
+}
+
+#reader-root blockquote {
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0.9em;
+  border-left: 3px solid var(--reader-quote-border);
+  color: var(--reader-muted);
+}
+
+#reader-root pre,
+#reader-root code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--reader-code-bg);
+  color: var(--reader-fg);
+  border-radius: 4px;
+}
+
+#reader-root code {
+  padding: 0.1em 0.3em;
+  font-size: 0.92em;
+}
+
+#reader-root pre {
+  padding: 0.8em;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  font-size: 0.9em;
+}
+
+#reader-root img,
+#reader-root svg,
+#reader-root video {
+  max-width: 100%;
+  height: auto;
+}
+
+#reader-root table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.6em 0 1em;
+  font-size: 0.95em;
+}
+
+#reader-root th,
+#reader-root td {
+  border: 1px solid var(--reader-table-border);
+  padding: 0.35em 0.45em;
+  vertical-align: top;
+  text-align: left;
+}
+
+#reader-root ul,
+#reader-root ol {
+  padding-left: 1.4em;
+  margin: 0 0 0.9em 0;
+}
+
+#reader-root hr {
+  border: 0;
+  border-top: 1px solid var(--reader-table-border);
+  margin: 1.2em 0;
+}
+
+/* docx-preview: убираем фиксированную ширину/высоту листа, сохраняя разрывы страниц */
+#reader-root .docx-wrapper {
+  padding: 0 !important;
+  background: transparent !important;
+  display: block !important;
+}
+
+#reader-root section.docx {
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0.4em 0 0.8em 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  overflow: visible !important;
+}
+
+#reader-root section.docx > article {
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  overflow: visible !important;
+}
+
+#reader-root section.docx table {
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+.docx_page_break {
+  border-top: 1px dashed var(--reader-table-border);
+  margin: 1.2em 0;
+}

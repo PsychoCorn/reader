@@ -12,9 +12,9 @@ import org.junit.Test
 
 class ContractModelTest {
     @Test
-    fun documentFormatCoversExactlyTheSixTargetFormats() {
+    fun documentFormatCoversExactlyTheTargetFormats() {
         assertEquals(
-            listOf("PDF", "EPUB", "FB2", "DOCX", "HTML", "TXT"),
+            listOf("PDF", "EPUB", "FB2", "DOCX", "HTML", "TXT", "MD"),
             DocumentFormat.entries.map { it.name },
         )
     }

@@ -30,7 +30,7 @@ data class AppThemePalette(
     val outline: Color,
     val danger: Color,
     val onDanger: Color,
-    /** Базовый цвет стеклянной панели; прозрачность задаёт [AppThemeDefinition.glassTint]. */
+    /** Базовый цвет стекла и кнопок; прозрачность задают [AppThemeDefinition.glassTint] и [AppThemeDefinition.buttonTint]. */
     val glassBase: Color,
     val glassBorder: Color,
     val glassHighlight: Color,
@@ -40,8 +40,11 @@ data class AppThemePalette(
  * Пользовательская или встроенная тема оболочки.
  *
  * [glassTint] — шкала от 0 (почти прозрачное стекло) до 1 (полностью
- * тонированное). Это адаптация персонализации Liquid Glass из iOS 27 к
- * Compose-оболочке, а не системный API iOS. [cornerScale] масштабирует
+ * тонированное) для панели меню. [buttonTint] — отдельная шкала для фона
+ * кнопок и переключателей поверх содержимого документа: 0 — почти
+ * прозрачный, 1 — полностью непрозрачный. Это адаптация персонализации
+ * Liquid Glass из iOS 27 к Compose-оболочке, а не системный API iOS.
+ * [cornerScale] масштабирует
  * скругления всех форм MaterialTheme. [fontFamilyId] и [fontScale] задают
  * типографику оболочки; [AppThemeState] умеет заменять их пользовательскими
  * переопределениями, не меняя остальные токены темы.
@@ -54,6 +57,7 @@ data class AppThemeDefinition(
     val isBuiltIn: Boolean = false,
     val colors: AppThemePalette,
     val glassTint: Float = AppThemePresets.DEFAULT_GLASS_TINT,
+    val buttonTint: Float = AppThemePresets.DEFAULT_BUTTON_TINT,
     val cornerScale: Float = 1f,
     val fontFamilyId: AppFontId = AppFonts.DefaultId,
     val fontScale: Float = 1f,
@@ -63,6 +67,9 @@ data class AppThemeDefinition(
         require(displayName.isNotBlank()) { "Название темы не должно быть пустым" }
         require(glassTint.isFinite() && glassTint in 0f..1f) {
             "Тонировка стекла должна быть в диапазоне 0..1"
+        }
+        require(buttonTint.isFinite() && buttonTint in 0f..1f) {
+            "Тонировка кнопок должна быть в диапазоне 0..1"
         }
         require(cornerScale.isFinite() && cornerScale in 0.5f..2f) {
             "Масштаб скруглений должен быть в диапазоне 0.5..2"
@@ -120,6 +127,7 @@ object AppThemeAccents {
  */
 object AppThemePresets {
     const val DEFAULT_GLASS_TINT: Float = 0.45f
+    const val DEFAULT_BUTTON_TINT: Float = 0.85f
 
     val StandardLight: AppThemeDefinition = AppThemeDefinition(
         id = AppThemeId("standard-light"),
@@ -145,6 +153,7 @@ object AppThemePresets {
             glassHighlight = Color(0xFFFFFFFF),
         ),
         glassTint = DEFAULT_GLASS_TINT,
+        buttonTint = DEFAULT_BUTTON_TINT,
         cornerScale = 1f,
     )
 
@@ -172,6 +181,7 @@ object AppThemePresets {
             glassHighlight = Color(0xFFFFFFFF),
         ),
         glassTint = 0.52f,
+        buttonTint = DEFAULT_BUTTON_TINT,
         cornerScale = 1f,
     )
 
@@ -184,8 +194,9 @@ object AppThemePresets {
  * Снимок настроек тем оболочки.
  *
  * [themes] содержит встроенные и зарегистрированные пользовательские темы.
- * [glassTintOverride] и [accentOverride] — быстрые пользовательские
- * переопределения активной темы; `null` означает значение из темы.
+ * [glassTintOverride], [buttonTintOverride] и [accentOverride] — быстрые
+ * пользовательские переопределения активной темы; `null` означает значение
+ * из темы.
  * [fontFamilyOverride], [fontScaleOverride] и [backgroundOverrideId] — такие же
  * переопределения шрифта, его масштаба и фонового градиента. [fonts] —
  * каталог доступных шрифтов оболочки, включая зарегистрированные пользователем.
@@ -197,6 +208,7 @@ data class AppThemeState(
     val backgrounds: List<AppBackgroundOption> = AppThemeBackgrounds.choices,
     val selectedThemeId: AppThemeId = AppThemePresets.DefaultId,
     val glassTintOverride: Float? = null,
+    val buttonTintOverride: Float? = null,
     val accentOverride: Color? = null,
     val fontFamilyOverride: AppFontId? = null,
     val fontScaleOverride: Float? = null,
@@ -221,6 +233,7 @@ data class AppThemeState(
             var effective = base.copy(
                 colors = palette,
                 glassTint = (glassTintOverride ?: base.glassTint).coerceIn(0f, 1f),
+                buttonTint = (buttonTintOverride ?: base.buttonTint).coerceIn(0f, 1f),
                 fontFamilyId = fontFamilyOverride ?: base.fontFamilyId,
                 fontScale = (fontScaleOverride ?: base.fontScale).coerceIn(
                     AppThemeLimits.MIN_FONT_SCALE,

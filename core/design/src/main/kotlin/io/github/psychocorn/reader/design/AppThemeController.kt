@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Состояние тем оболочки на время жизни приложения.
  *
  * Контроллер уже поддерживает выбор встроенной или зарегистрированной
- * пользовательской темы, переопределения тонировки стекла, акцента, шрифта,
- * масштаба типографики и фонового градиента, а также регистрацию
+ * пользовательской темы, переопределения тонировки стекла и кнопок, акцента,
+ * шрифта, масштаба типографики и фонового градиента, а также регистрацию
  * пользовательских шрифтов. Он намеренно не знает о БД/DataStore:
  * персистентность появится отдельным репозиторием на этапе хранения настроек,
  * а контроллер останется источником состояния UI. Значения сбрасываются при
@@ -27,6 +27,7 @@ class AppThemeController(
     private var selectedThemeId: AppThemeId =
         if (initialThemeId in builtInIds) initialThemeId else AppThemePresets.DefaultId
     private var glassTintOverride: Float? = null
+    private var buttonTintOverride: Float? = null
     private var accentOverride: Color? = null
     private var fontFamilyOverride: AppFontId? = null
     private var fontScaleOverride: Float? = null
@@ -83,6 +84,17 @@ class AppThemeController(
         } else {
             require(value.isFinite()) { "Тонировка стекла должна быть конечным числом" }
             glassTintOverride = value.coerceIn(0f, 1f)
+        }
+        publish()
+    }
+
+    /** Задаёт тонировку кнопок поверх активной темы; `null` возвращает значение темы. */
+    fun setButtonTint(value: Float?) = synchronized(lock) {
+        if (value == null) {
+            buttonTintOverride = null
+        } else {
+            require(value.isFinite()) { "Тонировка кнопок должна быть конечным числом" }
+            buttonTintOverride = value.coerceIn(0f, 1f)
         }
         publish()
     }
@@ -174,6 +186,7 @@ class AppThemeController(
 
     private fun clearOverrides() {
         glassTintOverride = null
+        buttonTintOverride = null
         accentOverride = null
         fontFamilyOverride = null
         fontScaleOverride = null
@@ -189,6 +202,7 @@ class AppThemeController(
         backgrounds = AppThemeBackgrounds.choices,
         selectedThemeId = selectedThemeId,
         glassTintOverride = glassTintOverride,
+        buttonTintOverride = buttonTintOverride,
         accentOverride = accentOverride,
         fontFamilyOverride = fontFamilyOverride,
         fontScaleOverride = fontScaleOverride,

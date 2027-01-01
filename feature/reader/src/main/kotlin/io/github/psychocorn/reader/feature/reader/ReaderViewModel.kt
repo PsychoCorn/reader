@@ -48,6 +48,7 @@ class ReaderViewModel(
     val menuAutoHideMillis: StateFlow<Long> = _menuAutoHideMillis.asStateFlow()
 
     private var session: RenderSession? = null
+    private var activeLease: AutoCloseable? = null
     private var openJob: Job? = null
     private var observationJob: Job? = null
     private var generation: Long = 0
@@ -66,7 +67,7 @@ class ReaderViewModel(
      * Закрывает текущий сеанс (если он есть) и запускает открытие нового.
      * Предыдущее открытие отменяется; его поздний результат не попадёт в UI.
      */
-    fun open(source: DocumentSource): Job {
+    fun open(source: DocumentSource, lease: AutoCloseable? = null): Job {
         generation += 1
         val requestGeneration = generation
         openJob?.cancel()
@@ -74,6 +75,8 @@ class ReaderViewModel(
         observationJob = null
         session?.close()
         session = null
+        releaseLease()
+        activeLease = lease
         selectedText = null
         pendingExternalLink = null
         _uiState.value = ReaderUiState.Loading(source.descriptor.displayName)
@@ -82,6 +85,7 @@ class ReaderViewModel(
             val engine = registry.engineFor(source.descriptor.format)
             if (engine == null) {
                 if (isCurrent(requestGeneration)) {
+                    releaseLease()
                     _uiState.value = ReaderUiState.Failed(RenderFailure.EngineUnavailable)
                 }
                 return@launch
@@ -101,6 +105,7 @@ class ReaderViewModel(
             }
             when (result) {
                 is OpenResult.Failed -> {
+                    releaseLease()
                     _uiState.value = ReaderUiState.Failed(result.reason)
                 }
 
@@ -255,9 +260,28 @@ class ReaderViewModel(
         observationJob = null
         session?.close()
         session = null
+        releaseLease()
         selectedText = null
         pendingExternalLink = null
         _uiState.value = ReaderUiState.Idle
+    }
+
+    /**
+     * Показывает ошибку подготовки выбранного файла (например, формат не
+     * распознан или файл повреждён до создания сеанса), закрывая прежний.
+     */
+    fun failOpen(reason: RenderFailure) {
+        generation += 1
+        openJob?.cancel()
+        openJob = null
+        observationJob?.cancel()
+        observationJob = null
+        session?.close()
+        session = null
+        releaseLease()
+        selectedText = null
+        pendingExternalLink = null
+        _uiState.value = ReaderUiState.Failed(reason)
     }
 
     override fun onCleared() {
@@ -339,6 +363,16 @@ class ReaderViewModel(
     }
 
     private fun isCurrent(requestGeneration: Long): Boolean = requestGeneration == generation
+
+    private fun releaseLease() {
+        val lease = activeLease
+        activeLease = null
+        try {
+            lease?.close()
+        } catch (_: Exception) {
+            // Ошибка удаления временного каталога не должна ломать смену сеанса.
+        }
+    }
 
     private fun scheduleMenuAutoHide() {
         menuAutoHideJob?.cancel()

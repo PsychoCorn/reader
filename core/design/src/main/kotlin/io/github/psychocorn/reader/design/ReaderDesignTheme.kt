@@ -99,6 +99,19 @@ fun AppThemeDefinition.glassColors(): GlassColors {
     )
 }
 
+/**
+ * Цвет фона кнопок и переключателей, лежащих поверх содержимого документа.
+ *
+ * Отдельная от [glassColors] шкала [AppThemeDefinition.buttonTint]: 0 даёт
+ * почти прозрачный фон (35% непрозрачности), 1 — полностью непрозрачный.
+ * Значение по умолчанию для встроенных тем — 85% (около 90% непрозрачности),
+ * поэтому подписи кнопок не смешиваются с текстом документа под панелью.
+ */
+fun AppThemeDefinition.buttonFillColor(): Color {
+    val t = buttonTint.coerceIn(0f, 1f)
+    return colors.glassBase.copy(alpha = 0.35f + 0.65f * t)
+}
+
 private fun AppThemeDefinition.toColorScheme(): ColorScheme {
     val p = colors
     val surface = p.surface

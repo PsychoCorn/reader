@@ -19,11 +19,13 @@ class AppThemeControllerTest {
         assertEquals("Стандартная", state.effectiveTheme.displayName)
         assertFalse(state.effectiveTheme.isDark)
         assertEquals(AppThemePresets.DEFAULT_GLASS_TINT, state.effectiveTheme.glassTint)
+        assertEquals(AppThemePresets.DEFAULT_BUTTON_TINT, state.effectiveTheme.buttonTint)
         assertEquals(AppThemePresets.builtIns, state.themes)
         assertEquals(AppFonts.choices, state.fonts)
         assertEquals(AppThemeBackgrounds.Mist.top, state.effectiveTheme.colors.backgroundTop)
         assertEquals(AppThemeBackgrounds.Mist.bottom, state.effectiveTheme.colors.backgroundBottom)
         assertNull(state.glassTintOverride)
+        assertNull(state.buttonTintOverride)
         assertNull(state.accentOverride)
         assertNull(state.fontFamilyOverride)
         assertNull(state.fontScaleOverride)
@@ -34,6 +36,7 @@ class AppThemeControllerTest {
     fun selectThemeSwitchesBuiltInAndRejectsUnknown() {
         val controller = AppThemeController()
         controller.setGlassTint(0.9f)
+        controller.setButtonTint(0.2f)
         controller.setFontScale(1.2f)
 
         assertTrue(controller.selectTheme(AppThemePresets.StandardDark.id))
@@ -41,7 +44,9 @@ class AppThemeControllerTest {
         assertEquals(AppThemePresets.StandardDark.id, dark.selectedThemeId)
         assertTrue(dark.effectiveTheme.isDark)
         assertEquals(AppThemePresets.StandardDark.glassTint, dark.effectiveTheme.glassTint)
+        assertEquals(AppThemePresets.StandardDark.buttonTint, dark.effectiveTheme.buttonTint)
         assertNull("Смена темы сбрасывает быстрые переопределения", dark.glassTintOverride)
+        assertNull(dark.buttonTintOverride)
         assertNull(dark.fontScaleOverride)
 
         assertFalse(controller.selectTheme(AppThemeId("missing")))
@@ -78,6 +83,44 @@ class AppThemeControllerTest {
         assertNull(controller.state.value.glassTintOverride)
         assertEquals(AppThemePresets.StandardLight.glassTint, controller.state.value.effectiveTheme.glassTint)
         assertThrows(IllegalArgumentException::class.java) { controller.setGlassTint(Float.NaN) }
+    }
+
+    @Test
+    fun buttonTintIsIndependentOfGlassAndCanBeReset() {
+        val controller = AppThemeController()
+
+        assertEquals(AppThemePresets.DEFAULT_BUTTON_TINT, controller.state.value.effectiveTheme.buttonTint)
+        assertEquals(
+            "По умолчанию фон кнопок почти непрозрачный",
+            0.9025f,
+            controller.state.value.effectiveTheme.buttonFillColor().alpha,
+            0.003f,
+        )
+
+        controller.setButtonTint(0.95f)
+        val tinted = controller.state.value
+        assertEquals(0.95f, tinted.effectiveTheme.buttonTint)
+        assertEquals(0.95f, tinted.buttonTintOverride)
+        assertEquals("Тонировка стекла не меняется вместе с кнопками", AppThemePresets.DEFAULT_GLASS_TINT, tinted.effectiveTheme.glassTint)
+        assertNull(tinted.glassTintOverride)
+
+        controller.setGlassTint(0.2f)
+        assertEquals(0.95f, controller.state.value.effectiveTheme.buttonTint)
+        assertEquals(0.2f, controller.state.value.glassTintOverride)
+
+        controller.setButtonTint(2f)
+        assertEquals(1f, controller.state.value.effectiveTheme.buttonTint)
+        assertEquals(1f, controller.state.value.effectiveTheme.buttonFillColor().alpha)
+        controller.setButtonTint(-1f)
+        assertEquals(0f, controller.state.value.effectiveTheme.buttonTint)
+        assertEquals(0.35f, controller.state.value.effectiveTheme.buttonFillColor().alpha, 0.003f)
+        controller.setButtonTint(0.7f)
+        assertEquals(0.805f, controller.state.value.effectiveTheme.buttonFillColor().alpha, 0.003f)
+
+        controller.setButtonTint(null)
+        assertNull(controller.state.value.buttonTintOverride)
+        assertEquals(AppThemePresets.StandardLight.buttonTint, controller.state.value.effectiveTheme.buttonTint)
+        assertThrows(IllegalArgumentException::class.java) { controller.setButtonTint(Float.NaN) }
     }
 
     @Test
@@ -172,6 +215,7 @@ class AppThemeControllerTest {
             displayName = "Тёплая бумага",
             isBuiltIn = false,
             glassTint = 0.7f,
+            buttonTint = 0.6f,
             fontFamilyId = AppFonts.Serif.id,
             fontScale = 1.1f,
             colors = AppThemePresets.Default.colors.copy(
@@ -189,9 +233,11 @@ class AppThemeControllerTest {
         assertEquals(3, state.themes.size)
         assertEquals(custom.id, state.effectiveTheme.id)
         assertEquals("Пользовательская тема выбирается со своими значениями", 0.7f, state.effectiveTheme.glassTint)
+        assertEquals(0.6f, state.effectiveTheme.buttonTint)
         assertEquals(AppFonts.Serif.id, state.effectiveTheme.fontFamilyId)
         assertEquals(1.1f, state.effectiveTheme.fontScale)
         assertNull(state.glassTintOverride)
+        assertNull(state.buttonTintOverride)
         assertNull(state.fontScaleOverride)
 
         val replacement = custom.copy(displayName = "Тёплая бумага 2", glassTint = 0.6f)
@@ -237,6 +283,7 @@ class AppThemeControllerTest {
         )
         controller.registerCustomTheme(custom)
         controller.setGlassTint(0.8f)
+        controller.setButtonTint(0.4f)
         controller.setAccent(Color(0xFFFF9500))
         controller.setFontFamily(customFont.id)
         controller.setFontScale(1.2f)
@@ -248,6 +295,7 @@ class AppThemeControllerTest {
         assertEquals(AppThemePresets.DefaultId, state.selectedThemeId)
         assertEquals(AppThemePresets.StandardLight, state.effectiveTheme)
         assertNull(state.glassTintOverride)
+        assertNull(state.buttonTintOverride)
         assertNull(state.accentOverride)
         assertNull(state.fontFamilyOverride)
         assertNull(state.fontScaleOverride)
@@ -260,6 +308,7 @@ class AppThemeControllerTest {
     fun stateOverridesAreAppliedToEffectiveThemeWithoutMutatingPreset() {
         val state = AppThemeState.default().copy(
             glassTintOverride = 0.9f,
+            buttonTintOverride = 0.35f,
             accentOverride = Color(0xFFFF2D55),
             fontFamilyOverride = AppFonts.Monospace.id,
             fontScaleOverride = 1.15f,
@@ -268,11 +317,14 @@ class AppThemeControllerTest {
 
         val effective = state.effectiveTheme
         assertEquals(0.9f, effective.glassTint)
+        assertEquals(0.35f, effective.buttonTint)
+        assertEquals(0.5775f, effective.buttonFillColor().alpha, 0.003f)
         assertEquals(Color(0xFFFF2D55), effective.colors.accent)
         assertEquals(AppFonts.Monospace.id, effective.fontFamilyId)
         assertEquals(1.15f, effective.fontScale)
         assertEquals(AppThemeBackgrounds.WarmPaper.top, effective.colors.backgroundTop)
         assertEquals("Встроенный пресет не мутируется", 0.45f, AppThemePresets.StandardLight.glassTint)
+        assertEquals(AppThemePresets.DEFAULT_BUTTON_TINT, AppThemePresets.StandardLight.buttonTint)
         assertEquals(Color(0xFF007AFF), AppThemePresets.StandardLight.colors.accent)
     }
 
@@ -283,6 +335,9 @@ class AppThemeControllerTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             AppThemePresets.Default.copy(glassTint = 1.5f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppThemePresets.Default.copy(buttonTint = 1.5f)
         }
         assertThrows(IllegalArgumentException::class.java) {
             AppThemePresets.Default.copy(cornerScale = 0f)

@@ -1,6 +1,7 @@
 package io.github.psychocorn.reader.feature.reader
 
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -9,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
@@ -26,6 +28,8 @@ import io.github.psychocorn.reader.design.AppThemeController
 import io.github.psychocorn.reader.design.AppThemeDefinition
 import io.github.psychocorn.reader.rendering.api.surface.BoundSurface
 import io.github.psychocorn.reader.rendering.api.surface.ReaderSurfaceHost
+import io.github.psychocorn.reader.rendering.api.session.RenderFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -46,6 +50,12 @@ class ReaderFragment : Fragment() {
     private var surfaceContainer: FrameLayout? = null
     private var composeView: ComposeView? = null
     private var boundSurface: BoundSurface? = null
+
+    private val openDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) prepareAndOpen(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,7 +116,6 @@ class ReaderFragment : Fragment() {
             val themeState by themeController.state.collectAsStateWithLifecycle()
             val menuExpanded by viewModel.menuExpanded.collectAsStateWithLifecycle()
             val menuAutoHideMillis by viewModel.menuAutoHideMillis.collectAsStateWithLifecycle()
-            val demoProvider = activity as? ReaderDemoSourceProvider
             val callbacks = ReaderChromeCallbacks(
                 onGoBackward = { viewModel.goBackward() },
                 onGoForward = { viewModel.goForward() },
@@ -116,15 +125,12 @@ class ReaderFragment : Fragment() {
                 onTextScaleChange = { scale -> viewModel.setTextScale(scale) },
                 onClearSelection = { viewModel.clearSelection() },
                 onDismissExternalLink = { viewModel.dismissExternalLink() },
-                onOpenDemo = demoProvider?.let { provider ->
-                    {
-                        provider.createDemoSource()?.let { source ->
-                            viewModel.open(source)
-                        }
-                    }
+                onOpenDocument = readerDependencies.documentOpener?.let {
+                    { openDocumentPicker() }
                 },
                 onAppThemeSelected = { id -> themeController.selectTheme(id) },
                 onGlassTintChanged = { tint -> themeController.setGlassTint(tint) },
+                onButtonTintChanged = { tint -> themeController.setButtonTint(tint) },
                 onAccentChanged = { color -> themeController.setAccent(color) },
                 onFontFamilySelected = { id -> themeController.setFontFamily(id) },
                 onFontScaleChanged = { scale -> themeController.setFontScale(scale) },
@@ -174,6 +180,17 @@ class ReaderFragment : Fragment() {
         super.onDestroyView()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        // Закрываем поверхность до того, как FragmentManager сохранит
+        // состояние childFragmentManager. Readium-навигатор создаётся только
+        // через EpubNavigatorFactory и не имеет публичного конструктора без
+        // аргументов; без этого при повороте FragmentManager пытается
+        // восстановить его отражением и падает. Новая поверхность будет
+        // создана из текущего сеанса при следующем STARTED.
+        closeBoundSurface()
+        super.onSaveInstanceState(outState)
+    }
+
     /**
      * В свёрнутом виде Compose-хост занимает только область круглой кнопки,
      * пропуская касания к документу; в раскрытом — весь экран, чтобы ловить
@@ -216,6 +233,27 @@ class ReaderFragment : Fragment() {
     private fun closeBoundSurface() {
         boundSurface?.close()
         boundSurface = null
+    }
+
+    private fun openDocumentPicker() {
+        openDocumentLauncher.launch(arrayOf("*/*"))
+    }
+
+    private fun prepareAndOpen(uri: Uri) {
+        val opener = readerDependencies.documentOpener ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val prepared = try {
+                opener.prepare(uri)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                ReaderPreparedDocument.Failed(RenderFailure.Internal)
+            }
+            when (prepared) {
+                is ReaderPreparedDocument.Ready -> viewModel.open(prepared.source, prepared.lease)
+                is ReaderPreparedDocument.Failed -> viewModel.failOpen(prepared.reason)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

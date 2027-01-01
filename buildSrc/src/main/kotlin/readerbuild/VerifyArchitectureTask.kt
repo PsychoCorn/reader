@@ -12,6 +12,7 @@ private data class ArchitectureRule(
     val forbiddenImports: List<String>,
     val allowTestingImport: Boolean = false,
     val checkNoFormatBranches: Boolean = false,
+    val allowRenderingImplementations: Boolean = false,
 )
 
 /**
@@ -37,7 +38,6 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                     "androidx.webkit.",
                     "io.github.psychocorn.reader.testing.",
                     "io.github.psychocorn.reader.feature.",
-                    "io.github.psychocorn.reader.rendering.",
                 ),
             ),
             ":rendering:api" to ArchitectureRule(
@@ -77,6 +77,128 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                     "io.github.psychocorn.reader.app.",
                 ),
                 checkNoFormatBranches = true,
+            ),
+            ":platform:documents" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+            ),
+            ":rendering:webflow" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api"),
+                forbiddenModulePrefixes = listOf("androidx.compose", "androidx.pdf", "org.readium"),
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                    "io.github.psychocorn.reader.rendering.docx.",
+                    "io.github.psychocorn.reader.rendering.fb2.",
+                    "io.github.psychocorn.reader.rendering.html.",
+                    "io.github.psychocorn.reader.rendering.txt.",
+                ),
+                allowRenderingImplementations = true,
+            ),
+            ":rendering:pdf" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api"),
+                forbiddenModulePrefixes = listOf("androidx.compose", "org.readium", "androidx.webkit"),
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+            ),
+            ":rendering:epub" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api"),
+                forbiddenModulePrefixes = listOf("androidx.compose", "androidx.pdf", "androidx.webkit"),
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+            ),
+            ":rendering:docx" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api", ":rendering:webflow"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+                allowRenderingImplementations = true,
+            ),
+            ":rendering:fb2" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api", ":rendering:webflow"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+                allowRenderingImplementations = true,
+            ),
+            ":rendering:html" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api", ":rendering:webflow"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+                allowRenderingImplementations = true,
+            ),
+            ":rendering:txt" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api", ":rendering:webflow"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+                allowRenderingImplementations = true,
+            ),
+            ":rendering:markdown" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api", ":rendering:webflow"),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+                allowRenderingImplementations = true,
             ),
         )
         val mainConfigurations = setOf(
@@ -148,7 +270,8 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                 violations += "$relative: main-код не должен импортировать testing"
             }
             if (imported.startsWith("io.github.psychocorn.reader.rendering.") &&
-                !imported.startsWith("io.github.psychocorn.reader.rendering.api.")
+                !imported.startsWith("io.github.psychocorn.reader.rendering.api.") &&
+                !rule.allowRenderingImplementations
             ) {
                 violations += "$modulePath: $relative импортирует реализацию движка $imported"
             }
