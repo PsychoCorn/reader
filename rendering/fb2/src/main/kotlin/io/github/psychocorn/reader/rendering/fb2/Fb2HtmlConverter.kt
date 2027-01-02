@@ -3,10 +3,9 @@ package io.github.psychocorn.reader.rendering.fb2
 import io.github.psychocorn.reader.rendering.webflow.FlowBlock
 import io.github.psychocorn.reader.rendering.webflow.FlowContentKind
 import io.github.psychocorn.reader.rendering.webflow.FlowDocumentModel
+import io.github.psychocorn.reader.rendering.webflow.FlowLinkPolicy
 import io.github.psychocorn.reader.rendering.webflow.FlowOptions
 import io.github.psychocorn.reader.rendering.webflow.FlowTocEntry
-import java.net.URI
-import java.net.URISyntaxException
 import java.util.Base64
 import org.jsoup.nodes.DataNode
 import org.jsoup.nodes.Document
@@ -544,10 +543,12 @@ internal class Fb2HtmlConverter(
     /**
      * Допустимые ссылки:
      * - внутренние `#id` (без пробелов/управляющих символов);
-     * - внешние только `http://`, `https://`, `mailto:`.
+     * - `http://`, `https://`, `mailto:`, `file:`, `content:` и относительные
+     *   пути по общим правилам [FlowLinkPolicy].
      *
-     * `javascript:`, `data:`, `file:`, относительные URL и прочее не дают
-     * атрибута `href` — остаётся только текст ссылки.
+     * `javascript:`, `data:`, `vbscript:`, `blob:`, protocol-relative и прочие
+     * схемы, а также пробелы/управляющие символы не дают атрибута `href` —
+     * остаётся только текст ссылки.
      */
     private fun safeHref(rawValue: String?): String? {
         val raw = rawValue?.trim() ?: return null
@@ -556,24 +557,7 @@ internal class Fb2HtmlConverter(
         if (raw.startsWith("#")) {
             return if (isValidFragmentId(raw.substring(1))) raw else null
         }
-        val lower = raw.lowercase()
-        if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("mailto:")) {
-            return null
-        }
-        return try {
-            val uri = URI(raw)
-            val scheme = uri.scheme?.lowercase()
-            val accepted = when (scheme) {
-                "http", "https" -> !uri.host.isNullOrBlank()
-                "mailto" -> !uri.schemeSpecificPart.isNullOrBlank()
-                else -> false
-            }
-            if (accepted) raw else null
-        } catch (_: URISyntaxException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        }
+        return FlowLinkPolicy.sanitizeHref(raw)
     }
 
     // ----- блоки, id и оглавление -----

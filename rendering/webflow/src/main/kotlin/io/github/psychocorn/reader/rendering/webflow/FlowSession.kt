@@ -17,7 +17,6 @@ import io.github.psychocorn.reader.rendering.api.session.RenderEvent
 import io.github.psychocorn.reader.rendering.api.session.RenderFailure
 import io.github.psychocorn.reader.rendering.api.session.RenderSession
 import io.github.psychocorn.reader.rendering.api.session.RenderState
-import java.net.URI
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -271,18 +270,39 @@ class FlowSession(
     }
 
     internal fun onExternalLink(url: String) {
-        val scheme = try {
-            URI(url).scheme?.lowercase()
-        } catch (_: Exception) {
-            null
-        }
-        if (scheme != "http" && scheme != "https") return
-        if (!closed) _events.tryEmit(RenderEvent.ExternalLink(url))
+        val safeUrl = FlowLinkPolicy.sanitizeExternalLink(url) ?: return
+        if (!closed) _events.tryEmit(RenderEvent.ExternalLink(safeUrl))
     }
 
-    internal fun onSelectionChanged(text: String?) {
-        if (closed) return
-        _events.tryEmit(RenderEvent.SelectionChanged(text?.takeIf { it.isNotBlank() }))
+    internal fun onSelectionChanged(text: String?, range: FlowSelectionRange? = null) {
+        val visibleText = text?.takeIf { it.isNotBlank() }
+        val locators = synchronized(lock) {
+            if (closed) return
+            if (visibleText == null) {
+                null
+            } else {
+                range?.let { selectionLocatorsLocked(it) }
+            }
+        }
+        _events.tryEmit(
+            RenderEvent.SelectionChanged(
+                text = visibleText,
+                start = locators?.first,
+                end = locators?.second,
+            ),
+        )
+    }
+
+    /**
+     * Переводит координаты выделения в якоря той же схемы и формата value,
+     * которыми пользуются позиция чтения и оглавление. Диапазон с чужим
+     * блоком, смещением вне текста или обратным порядком концов отвергается
+     * целиком: частично достоверный диапазон хуже отсутствующего.
+     */
+    private fun selectionLocatorsLocked(range: FlowSelectionRange): Pair<Locator, Locator>? {
+        if (!navigation.contains(range.start) || !navigation.contains(range.end)) return null
+        if (range.start > range.end) return null
+        return locatorFor(range.start) to locatorFor(range.end)
     }
 
     // ----- построение состояния -----

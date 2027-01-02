@@ -19,6 +19,10 @@ androidx-core = "1.19.0"
 jsoup = "1.23.2"
 desugar-jdk-libs = "2.1.5"
 commonmark = "0.33.0"
+# Актуальный координатный адрес форка requery (Maven Central/JCenter coordinate
+# io.requery больше не публикуется). Версия 3.49.0 проверена сборкой под
+# compileSdk 37; AAR содержит 16-KiB-совместимые native-библиотеки.
+sqlite-android = "3.49.0"
 
 [libraries]
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "androidx-fragment" }
@@ -55,6 +59,7 @@ commonmark-ext-gfm-tables = { module = "org.commonmark:commonmark-ext-gfm-tables
 commonmark-ext-gfm-strikethrough = { module = "org.commonmark:commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
 commonmark-ext-task-list-items = { module = "org.commonmark:commonmark-ext-task-list-items", version.ref = "commonmark" }
 commonmark-ext-autolink = { module = "org.commonmark:commonmark-ext-autolink", version.ref = "commonmark" }
+sqlite-android = { module = "com.github.requery:sqlite-android", version.ref = "sqlite-android" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

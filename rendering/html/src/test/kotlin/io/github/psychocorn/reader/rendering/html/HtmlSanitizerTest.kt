@@ -64,7 +64,7 @@ class HtmlSanitizerTest {
             "<iframe", "<form", "<input", "<button", "<select", "<textarea", "<option",
             "<object", "<embed", "<svg", "<math", "<video", "<audio", "<canvas",
             "<template", "<noscript", "<meta", "<link", "<base",
-            "javascript:", "data:text/html", "file:///", "evil.example",
+            "javascript:", "data:text/html", "evil.example",
             "script-head-marker", "script-body-marker", "iframe-fallback", "object-fallback",
             "math-marker", "template-marker", "noscript-marker", "canvas-fallback",
         )
@@ -100,6 +100,8 @@ class HtmlSanitizerTest {
                 "#intro",
                 "mailto:reader@example.com",
                 "http://example.org/page",
+                "file:///etc/passwd",
+                "/relative",
             ),
             links,
         )
@@ -134,36 +136,62 @@ class HtmlSanitizerTest {
     }
 
     @Test
-    fun `only fragment http https and mailto links survive`() {
+    fun `fragment web mail file content and relative links survive`() {
         val html = """
             <p>
               <a href="#ok">1</a>
               <a href="https://ok.example/a?b=1#c">2</a>
               <a href="HTTP://OK.EXAMPLE/x">3</a>
               <a href="mailto:a@b.c">4</a>
-              <a href="//evil.example/x">5</a>
-              <a href="relative.html">6</a>
-              <a href="javascript:alert(1)">7</a>
-              <a href="java&#10;script:alert(1)">8</a>
-              <a href="data:text/html,evil">9</a>
-              <a href="file:///c:/x">10</a>
-              <a href="vbscript:msgbox(1)">11</a>
-              <a href="blob:https://evil.example/id">12</a>
-              <a href="https://">13</a>
-              <a>14</a>
+              <a href="file:///sdcard/Download/book.fb2">5</a>
+              <a href="content://reader.example/files/book.pdf">6</a>
+              <a href="chapters/next.docx?download=1#page=2">7</a>
+              <a href="../notes/file.pdf">8</a>
+              <a href="./book.fb2">9</a>
+              <a href="name.docx">10</a>
+              <a href="path/with%20space/file.pdf?x=1#frag">11</a>
+              <a href="//evil.example/x">12</a>
+              <a href="javascript:alert(1)">13</a>
+              <a href="java&#10;script:alert(1)">14</a>
+              <a href="java&#9;script:alert(1)">15</a>
+              <a href="data:text/html,evil">16</a>
+              <a href="vbscript:msgbox(1)">17</a>
+              <a href="blob:https://evil.example/id">18</a>
+              <a href="intent:#Intent;scheme=evil;end">19</a>
+              <a href="https://">20</a>
+              <a href="https://ok.example/a b">21</a>
+              <a href="mailto:">22</a>
+              <a href="file:">23</a>
+              <a href="content:">24</a>
+              <a>25</a>
             </p>
         """.trimIndent()
         val model = HtmlSanitizer.sanitize(html)
         val parsed = Jsoup.parseBodyFragment(model.htmlBody)
+        val allowed = listOf(
+            "#ok",
+            "https://ok.example/a?b=1#c",
+            "HTTP://OK.EXAMPLE/x",
+            "mailto:a@b.c",
+            "file:///sdcard/Download/book.fb2",
+            "content://reader.example/files/book.pdf",
+            "chapters/next.docx?download=1#page=2",
+            "../notes/file.pdf",
+            "./book.fb2",
+            "name.docx",
+            "path/with%20space/file.pdf?x=1#frag",
+        )
         assertEquals(
-            listOf("#ok", "https://ok.example/a?b=1#c", "HTTP://OK.EXAMPLE/x", "mailto:a@b.c"),
+            allowed,
             parsed.select("a[href]").map { it.attr("href") },
         )
-        assertTrue("Ссылки без разрешённого href должны разворачиваться в текст", parsed.select("a").size == 4)
-        assertTrue(parsed.text().contains("14"))
+        assertEquals("Ссылки без разрешённого href должны разворачиваться в текст", allowed.size, parsed.select("a").size)
+        assertTrue(parsed.text().contains("25"))
         assertFalse(model.htmlBody.contains("javascript", ignoreCase = true))
         assertFalse(model.htmlBody.contains("evil.example", ignoreCase = true))
         assertFalse(model.htmlBody.contains("vbscript", ignoreCase = true))
+        assertFalse(model.htmlBody.contains("blob", ignoreCase = true))
+        assertFalse(model.htmlBody.contains("intent", ignoreCase = true))
     }
 
     @Test

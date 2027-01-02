@@ -26,7 +26,22 @@ sealed interface ReaderUiState {
         val actions: ReaderActions,
         val selectedText: String? = null,
         val pendingExternalLink: String? = null,
+        /** URI исходного документа — база для относительных ссылок на другие файлы. */
+        val pendingExternalLinkBase: String? = null,
+        /** Устойчивый диапазон выделения, если адаптер его предоставил. */
+        val selectionStart: Locator? = null,
+        val selectionEnd: Locator? = null,
+        /** Есть ли репозиторий закладок для текущего документа. */
+        val bookmarksAvailable: Boolean = false,
     ) : ReaderUiState
 
     data class Failed(val reason: RenderFailure) : ReaderUiState
 }
+
+/**
+ * Предложение добавить открытый извне файл в библиотеку. Пока диалог виден,
+ * чтение ещё не начато: пользователь выбирает «Добавить» или «Не добавлять».
+ */
+data class ExternalOpenPrompt(
+    val displayName: String,
+)

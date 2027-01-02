@@ -40,6 +40,8 @@ dependencies {
     api(project(":rendering:api"))
     // Публичный ReaderDependencies отдаёт контроллер оформления оболочки.
     api(project(":core:design"))
+    // Публичные состояния/колбэки читалки используют доменные Bookmark/BookId.
+    api(project(":core:library"))
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

@@ -113,9 +113,13 @@ DOM строится программно (`createElement`/`textContent`), со�
   content-запросы (кроме локального origin) и не даёт выйти в сеть;
   `blockNetworkImage = true`, `domStorageEnabled = false`,
   `allowFileAccess = false`, `allowContentAccess = false`.
-- **Внешние ссылки.** Клик по `<a href>` перехватывается в JS: `#якорь`
-  прокручивает внутри документа, `http/https/mailto` уходят событием
-  `ExternalLink` в Kotlin (наружу ничего не открывается автоматически).
+- **Ссылки.** Клик по `<a href>` перехватывается в JS: `#якорь` прокручивает
+  внутри документа, а безопасные `http/https/mailto/file/content` и
+  относительные ссылки уходят событием `ExternalLink` в Kotlin. Наружу ничего
+  не открывается автоматически: оболочка показывает модальное подтверждение и
+  только затем передаёт ссылку в системный `ACTION_VIEW`; активные схемы и
+  обходы отклоняются `FlowLinkPolicy`. Сеть, доступ к `file://`/`content://`
+  из WebView и автоматическая загрузка ресурсов при этом остаются запрещены.
 - **Опции docx-preview** (`webflow.js`): `renderAltChunks: false` — HTML/
   iframe-вставки altChunk не рендерятся (иначе был бы `iframe srcdoc` с чужим
   HTML); `renderComments: false`, `renderChanges: false`, `experimental: false`,

@@ -449,33 +449,231 @@
     if (state.started && !state.suppress) scheduleUserReport();
   });
 
+  // Управляющие, пробельные и невидимые format-символы не должны попадать
+  // внутрь URL: браузер может проигнорировать часть из них в схеме.
+  var UNSAFE_URL_CHARACTERS =
+    /[\u0000-\u0020\u007F-\u00A0\u00AD\u061C\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF\uFFF9-\uFFFB]/;
+
+  function linkScheme(value) {
+    var colon = value.indexOf(':');
+    if (colon <= 0) return null;
+    var prefix = value.slice(0, colon);
+    if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(prefix)) return null;
+    return prefix.toLowerCase();
+  }
+
+  function isSafeExternalLink(href) {
+    if (!href || href.charAt(0) === '#' || UNSAFE_URL_CHARACTERS.test(href)) return false;
+    if (href.indexOf('//') === 0 || href.indexOf('\\') >= 0) return false;
+    var scheme = linkScheme(href);
+    if (!scheme) return true;
+    var rest = href.slice(scheme.length + 1);
+    if (scheme === 'http' || scheme === 'https') {
+      if (rest.slice(0, 2) !== '//') return false;
+      var afterSlashes = rest.slice(2);
+      var end = afterSlashes.search(/[\/?#]/);
+      var authority = end < 0 ? afterSlashes : afterSlashes.slice(0, end);
+      return authority.length > 0;
+    }
+    if (scheme === 'mailto') return rest.length > 0;
+    if (scheme === 'file' || scheme === 'content') return /[^/]/.test(rest);
+    return false;
+  }
+
+  function decodeFragmentId(encodedId) {
+    try {
+      return decodeURIComponent(encodedId);
+    } catch (error) {
+      return encodedId;
+    }
+  }
+
+  function findFragmentTarget(encodedId) {
+    if (!encodedId) return null;
+    var candidates = [];
+    var decoded = decodeFragmentId(encodedId);
+    if (decoded) candidates.push(decoded);
+    if (encodedId !== decoded) candidates.push(encodedId);
+    for (var c = 0; c < candidates.length; c++) {
+      var candidate = candidates[c];
+      var byId = document.getElementById(candidate);
+      if (byId) return byId;
+      if (typeof document.getElementsByName === 'function') {
+        var named = document.getElementsByName(candidate);
+        for (var n = 0; n < named.length; n++) {
+          var element = named[n];
+          if (element && element.tagName && String(element.tagName).toUpperCase() === 'A') {
+            return element;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function afterFragmentScroll(destination) {
+    // Переход по якорю — действие пользователя: снимаем подавление
+    // программной прокрутки и гарантированно отправляем новую позицию.
+    state.suppress = false;
+    if (state.suppressTimer) {
+      clearTimeout(state.suppressTimer);
+      state.suppressTimer = null;
+    }
+    state.lastReported = '';
+    // Заголовок/блок к якорю ставим на линию чтения, а не вплотную к верхнему
+    // краю: WebView занимает весь экран и верх текста иначе перекрывается
+    // системной строкой состояния. Для первого блока прокрутка всё равно 0.
+    var block = closestFlowBlock(destination);
+    if (block && state.blocks && state.blocks.indexOf(block) >= 0) {
+      var rect = block.getBoundingClientRect();
+      var y = window.scrollY || window.pageYOffset || 0;
+      var target = Math.round(clamp(rect.top + y - readingLine(), 0, maxScroll()));
+      window.scrollTo(0, target);
+    } else {
+      destination.scrollIntoView({ block: 'start' });
+    }
+    scheduleUserReport();
+    setTimeout(scheduleUserReport, 80);
+  }
+
   document.addEventListener('click', function (event) {
     var target = event.target;
     if (!target || typeof target.closest !== 'function') return;
     var anchor = target.closest('a[href]');
     if (!anchor) return;
-    var href = anchor.getAttribute('href') || '';
+    var href = (anchor.getAttribute('href') || '').trim();
+    // Любой клик по ссылке не должен навигировать WebView: внутренний якорь
+    // прокручиваем сами, безопасную внешнюю/локальную ссылку отдаём мосту,
+    // а небезопасную схему просто гасим.
+    event.preventDefault();
     if (href.charAt(0) === '#') {
-      event.preventDefault();
-      var id = href.slice(1);
-      var destination = null;
-      try {
-        destination = id ? document.getElementById(id) : null;
-      } catch (error) {
-        destination = null;
-      }
+      var destination = findFragmentTarget(href.slice(1));
       if (destination && typeof destination.scrollIntoView === 'function') {
-        destination.scrollIntoView({ block: 'start' });
-        setTimeout(scheduleUserReport, 80);
+        afterFragmentScroll(destination);
       }
       return;
     }
-    event.preventDefault();
-    var lower = href.toLowerCase();
-    if (lower.indexOf('http://') === 0 || lower.indexOf('https://') === 0 || lower.indexOf('mailto:') === 0) {
+    if (isSafeExternalLink(href)) {
       post({ type: 'link', url: href });
     }
   }, true);
+
+  function closestFlowBlock(node) {
+    var element = node && node.nodeType === 1 ? node : null;
+    if (!element && node && node.parentNode && node.parentNode.nodeType === 1) {
+      element = node.parentNode;
+    }
+    while (element) {
+      if (element.nodeType === 1 && element.hasAttribute && element.hasAttribute('data-flow-block')) {
+        return element;
+      }
+      element = element.parentElement;
+    }
+    return null;
+  }
+
+  /**
+   * Смещение границы DOM Range внутри блока в нормализованном тексте
+   * normalize(block.textContent) — в единицах UTF-16, как String.length.
+   * Это то же пространство координат, в котором webflow считает blockLength()
+   * и восстанавливает позицию applyAnchor().
+   */
+  function normalizedOffsetAt(raw, rawOffset) {
+    var prefix = raw.slice(0, rawOffset);
+    var collapsed = prefix.replace(/\s+/g, ' ').replace(/^\s+/, '');
+    if (!/\S/.test(raw.slice(rawOffset))) {
+      collapsed = collapsed.replace(/\s+$/, '');
+    }
+    return collapsed.length;
+  }
+
+  function rawOffsetInBlock(block, node, offset) {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(block);
+      range.setEnd(node, offset);
+      return range.toString().length;
+    } catch (error) {
+      return -1;
+    }
+  }
+
+  function anchorInsideBlock(block, index, node, offset) {
+    var raw = block.textContent || '';
+    var rawOffset = rawOffsetInBlock(block, node, offset);
+    if (rawOffset < 0 || rawOffset > raw.length) return null;
+    return {
+      blockIndex: index,
+      charOffset: normalizedOffsetAt(raw, rawOffset)
+    };
+  }
+
+  function comparePointWithBlock(block, node, offset) {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(block);
+      return range.comparePoint(node, offset);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * Якорь для конца DOM Range. Граница внутри блока даёт смещение по тексту
+   * этого блока. Граница-контейнер между блоками (например, «выделить всё»)
+   * привязывается началом к следующему блоку, а концом — к предыдущему.
+   */
+  function anchorAtBoundary(node, offset, preferFollowing) {
+    if (!state.blocks || state.blocks.length === 0) return null;
+    var block = closestFlowBlock(node);
+    if (block) {
+      var index = state.blocks.indexOf(block);
+      if (index < 0) return null;
+      return anchorInsideBlock(block, index, node, offset);
+    }
+    var before = -1;
+    var after = -1;
+    for (var i = 0; i < state.blocks.length; i++) {
+      var relation = comparePointWithBlock(state.blocks[i], node, offset);
+      if (relation === null) return null;
+      if (relation === 1) {
+        before = i;
+      } else if (relation === -1) {
+        after = i;
+        break;
+      } else {
+        return null;
+      }
+    }
+    if (preferFollowing && after >= 0) {
+      return { blockIndex: after, charOffset: 0 };
+    }
+    if (before >= 0) {
+      return { blockIndex: before, charOffset: normalize(state.blocks[before].textContent || '').length };
+    }
+    if (after >= 0) {
+      return { blockIndex: after, charOffset: 0 };
+    }
+    return null;
+  }
+
+  function selectionRange(selection) {
+    if (!selection || selection.rangeCount < 1 || selection.isCollapsed) return null;
+    var range = selection.getRangeAt(0);
+    var start = anchorAtBoundary(range.startContainer, range.startOffset, true);
+    var end = anchorAtBoundary(range.endContainer, range.endOffset, false);
+    if (!start || !end) return null;
+    if (start.blockIndex > end.blockIndex) return null;
+    // Несхлопнутый Range с непустым текстом не может дать нулевой диапазон в
+    // нормализованном тексте; такой результат означал бы границу вне блоков.
+    if (start.blockIndex === end.blockIndex && start.charOffset >= end.charOffset) return null;
+    return {
+      startBlockIndex: start.blockIndex,
+      startCharOffset: start.charOffset,
+      endBlockIndex: end.blockIndex,
+      endCharOffset: end.charOffset
+    };
+  }
 
   var selectionTimer = null;
   document.addEventListener('selectionchange', function () {
@@ -485,9 +683,19 @@
       var selection = window.getSelection ? window.getSelection() : null;
       var text = selection ? selection.toString().trim() : '';
       if (text.length > 5000) text = text.slice(0, 5000);
-      if (text !== state.lastSelection) {
-        state.lastSelection = text;
-        post({ type: 'selection', text: text });
+      var range = text ? selectionRange(selection) : null;
+      // Сравниваем текст вместе с диапазоном: тот же текст в другом месте
+      // документа должен дать новое событие с новыми якорями.
+      var key = text;
+      if (range) {
+        key = text + '\n' + range.startBlockIndex + ':' + range.startCharOffset +
+          ':' + range.endBlockIndex + ':' + range.endCharOffset;
+      }
+      if (key !== state.lastSelection) {
+        state.lastSelection = key;
+        var message = { type: 'selection', text: text };
+        if (range) message.range = range;
+        post(message);
       }
     }, 220);
   });

@@ -156,9 +156,10 @@ private class WebFlowBoundSurface(
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
-                if (url.scheme.equals("https", ignoreCase = true) && url.host.equals(FlowSurfaceBinder.HOST, ignoreCase = true)) {
-                    return false
-                }
+                // Внутри WebView остаётся только сама оболочка. Same-origin
+                // ссылка на локальный файл (например, chapter.docx рядом с
+                // документом) не должна молча подменяться загрузкой shell.
+                if (isReaderShellUrl(url)) return false
                 session.onExternalLink(url.toString())
                 return true
             }
@@ -303,9 +304,12 @@ private class WebFlowBoundSurface(
                 session.onRuntimeBlocks(texts)
             }
 
-            "link" -> session.onExternalLink(json.optString("url", ""))
+            "link" -> flowLinkFromMessage(json)?.let(session::onExternalLink)
 
-            "selection" -> session.onSelectionChanged(json.optString("text", ""))
+            "selection" -> session.onSelectionChanged(
+                text = json.optString("text", ""),
+                range = selectionRangeFrom(json.optJSONObject("range")),
+            )
 
             "error" -> session.onBridgeError(json.optString("message", ""))
 
@@ -426,4 +430,53 @@ private class WebFlowBoundSurface(
         SecureRandom().nextBytes(bytes)
         return bytes.joinToString("") { "%02x".format(it) }
     }
+}
+
+/**
+ * Разбирает сообщение моста `{"type":"link","url":"…"}` и сразу применяет
+ * политику ссылок. Относительный путь и `file:`/`content:` сохраняются,
+ * `javascript:`, `data:`, `blob:`, `intent:` и protocol-relative отклоняются.
+ */
+internal fun flowLinkFromMessage(message: JSONObject): String? {
+    if (message.optString("type") != "link") return null
+    return FlowLinkPolicy.sanitizeExternalLink(message.optString("url", ""))
+}
+
+/**
+ * Только точный адрес стартовой оболочки считается внутренней навигацией.
+ * Остальные same-origin адреса (включая относительные ссылки, разрешённые
+ * WebView в `https://appassets.androidplatform.net/...`) уходят в обработку
+ * ссылок, а не загружаются вместо документа.
+ */
+internal fun isReaderShellUrl(uri: Uri): Boolean =
+    uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals(FlowSurfaceBinder.HOST, ignoreCase = true) &&
+        uri.encodedPath == "/reader/index.html" &&
+        uri.encodedQuery == null &&
+        uri.encodedFragment == null
+
+/**
+ * Читает необязательный диапазон из поля `range` сообщения моста `selection`:
+ * `{startBlockIndex, startCharOffset, endBlockIndex, endCharOffset}`.
+ *
+ * Возвращает null, если поля нет или хотя бы одна координата отсутствует либо
+ * не является целым числом. Границы блоков и порядок концов проверяет
+ * [FlowSession.onSelectionChanged].
+ */
+internal fun selectionRangeFrom(raw: JSONObject?): FlowSelectionRange? {
+    if (raw == null) return null
+    val startBlock = raw.intOrNull("startBlockIndex") ?: return null
+    val startOffset = raw.intOrNull("startCharOffset") ?: return null
+    val endBlock = raw.intOrNull("endBlockIndex") ?: return null
+    val endOffset = raw.intOrNull("endCharOffset") ?: return null
+    return FlowSelectionRange(
+        start = FlowPosition(startBlock, startOffset),
+        end = FlowPosition(endBlock, endOffset),
+    )
+}
+
+private fun JSONObject.intOrNull(name: String): Int? = when (val value = opt(name)) {
+    is Int -> value
+    is Long -> if (value >= Int.MIN_VALUE.toLong() && value <= Int.MAX_VALUE.toLong()) value.toInt() else null
+    else -> null
 }

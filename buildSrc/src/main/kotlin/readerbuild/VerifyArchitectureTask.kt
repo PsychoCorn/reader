@@ -53,6 +53,25 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                     "io.github.psychocorn.reader.feature.",
                 ),
             ),
+            ":core:library" to ArchitectureRule(
+                allowedProjects = setOf(":rendering:api"),
+                forbiddenModulePrefixes = engineAndComposeModules + "androidx.sqlite",
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "android.database.",
+                    "androidx.sqlite.",
+                    "android.content.",
+                    "android.net.",
+                    "io.requery.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.platform.",
+                    "io.github.psychocorn.reader.feature.",
+                ),
+            ),
             ":testing:rendering" to ArchitectureRule(
                 allowedProjects = setOf(":rendering:api"),
                 forbiddenModulePrefixes = engineAndComposeModules,
@@ -66,17 +85,59 @@ abstract class VerifyArchitectureTask : DefaultTask() {
                 allowTestingImport = true,
             ),
             ":feature:reader" to ArchitectureRule(
-                allowedProjects = setOf(":rendering:api", ":core:design"),
+                allowedProjects = setOf(":rendering:api", ":core:design", ":core:library"),
                 forbiddenModulePrefixes = engineModules,
                 forbiddenImports = listOf(
                     "androidx.pdf.",
                     "org.readium.",
                     "android.webkit.",
                     "androidx.webkit.",
+                    "io.requery.",
+                    "androidx.sqlite.",
+                    "android.database.",
+                    "io.github.psychocorn.reader.platform.",
                     "io.github.psychocorn.reader.testing.",
                     "io.github.psychocorn.reader.app.",
                 ),
                 checkNoFormatBranches = true,
+            ),
+            ":feature:library" to ArchitectureRule(
+                allowedProjects = setOf(":core:library", ":core:design"),
+                forbiddenModulePrefixes = engineModules + listOf("io.requery", "androidx.sqlite"),
+                forbiddenImports = listOf(
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.requery.",
+                    "androidx.sqlite.",
+                    "android.database.",
+                    "android.content.",
+                    "android.net.",
+                    "android.provider.",
+                    "java.io.File",
+                    "java.nio.file.",
+                    "io.github.psychocorn.reader.platform.",
+                    "io.github.psychocorn.reader.core.library.platform",
+                    "io.github.psychocorn.reader.testing.",
+                ),
+            ),
+            ":platform:library" to ArchitectureRule(
+                allowedProjects = setOf(
+                    ":core:library", ":rendering:api", ":platform:documents",
+                ),
+                forbiddenModulePrefixes = engineAndComposeModules,
+                forbiddenImports = listOf(
+                    "androidx.compose.",
+                    "androidx.pdf.",
+                    "org.readium.",
+                    "android.webkit.",
+                    "androidx.webkit.",
+                    "io.github.psychocorn.reader.testing.",
+                    "io.github.psychocorn.reader.feature.",
+                    "io.github.psychocorn.reader.app.",
+                ),
+                allowRenderingImplementations = false,
             ),
             ":platform:documents" to ArchitectureRule(
                 allowedProjects = setOf(":rendering:api"),
@@ -245,7 +306,7 @@ abstract class VerifyArchitectureTask : DefaultTask() {
             )
         }
         project.logger.lifecycle(
-            "verifyArchitecture: проверены core:design, rendering:api, testing:rendering, feature:reader; нарушений нет",
+            "verifyArchitecture: проверены границы core:design, rendering:*, testing:rendering, platform:*, feature:library, feature:reader; нарушений нет",
         )
     }
 

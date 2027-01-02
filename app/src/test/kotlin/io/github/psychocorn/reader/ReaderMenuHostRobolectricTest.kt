@@ -12,16 +12,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 
 /**
- * Проверка анимации меню в настоящем Activity + Fragment + ComposeView:
+ * Проверка анимации меню в настоящем Activity + Fragment + ComposeView
+ * (тестовый Android-хост с фейковым реестром, без нативного SQLite-драйвера):
  * при сворачивании Compose-хост уменьшается до области кнопки, но сама
  * кнопка не должна уезжать из правого верхнего угла.
  */
@@ -34,12 +35,12 @@ class ReaderMenuHostRobolectricTest {
 
     @Test
     fun cornerButtonStaysAtRightDuringCloseAnimationWithRealHost() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        val controller = Robolectric.buildActivity(TestReaderHostActivity::class.java).setup()
+        try {
+            val activity = controller.get()
             compose.waitForIdle()
             var composeView: ComposeView? = null
-            scenario.onActivity { activity ->
-                composeView = findComposeView(activity.window.decorView)
-            }
+            composeView = findComposeView(activity.window.decorView)
             val host = checkNotNull(composeView)
             val expandedRootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
             assertTrue(host.layoutParams.width == ViewGroup.LayoutParams.MATCH_PARENT)
@@ -93,6 +94,8 @@ class ReaderMenuHostRobolectricTest {
                     "gravity=${(host.layoutParams as FrameLayout.LayoutParams).gravity}",
                 finalButton.right > finalRootWidth * 0.8f,
             )
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 

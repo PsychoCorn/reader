@@ -87,6 +87,8 @@ import io.github.psychocorn.reader.design.ReaderDesignTheme
 import io.github.psychocorn.reader.design.LocalAppTheme
 import io.github.psychocorn.reader.design.buttonFillColor
 import io.github.psychocorn.reader.design.glassColors
+import io.github.psychocorn.reader.core.library.model.Bookmark
+import io.github.psychocorn.reader.core.library.model.BookmarkId
 import io.github.psychocorn.reader.rendering.api.model.Locator
 import io.github.psychocorn.reader.rendering.api.model.ReadingProgress
 import io.github.psychocorn.reader.rendering.api.model.ReaderTheme
@@ -104,7 +106,20 @@ data class ReaderChromeCallbacks(
     val onTextScaleChange: (Float) -> Unit = {},
     val onClearSelection: () -> Unit = {},
     val onDismissExternalLink: () -> Unit = {},
+    /** Пользователь подтвердил переход по внешней ссылке или открытие другого файла. */
+    val onOpenExternalLink: (url: String, baseUri: String?) -> Unit = { _, _ -> },
+    val onDismissLinkMessage: () -> Unit = {},
+    val onAcceptExternalOpen: () -> Unit = {},
+    val onDeclineExternalOpen: () -> Unit = {},
     val onOpenDocument: (() -> Unit)? = null,
+    /** Переход к экрану библиотеки; null в изолированном каркасе без библиотеки. */
+    val onOpenLibrary: (() -> Unit)? = null,
+    // Закладки текущего документа.
+    val onAddBookmark: (String) -> Unit = {},
+    val onUpdateBookmarkComment: (BookmarkId, String) -> Unit = { _, _ -> },
+    val onDeleteBookmark: (BookmarkId) -> Unit = {},
+    val onJumpToBookmark: (Bookmark) -> Unit = {},
+    val onDismissBookmarkMessage: () -> Unit = {},
     // Оформление оболочки, а не документа.
     val onAppThemeSelected: (AppThemeId) -> Unit = {},
     val onGlassTintChanged: (Float?) -> Unit = {},
@@ -146,6 +161,10 @@ fun ReaderChrome(
     themeState: AppThemeState = AppThemeState.default(),
     menuExpanded: Boolean = true,
     menuAutoHideMillis: Long = ReaderMenuSettings.DEFAULT_AUTO_HIDE_MILLIS,
+    bookmarks: List<Bookmark> = emptyList(),
+    bookmarkMessage: String? = null,
+    linkMessage: String? = null,
+    externalOpenPrompt: ExternalOpenPrompt? = null,
     modifier: Modifier = Modifier,
 ) {
     ReaderDesignTheme(themeState) {
@@ -176,6 +195,22 @@ fun ReaderChrome(
             if (visible) callbacks.onMenuHoldChanged(true)
             onDispose {
                 if (visible) callbacks.onMenuHoldChanged(false)
+            }
+        }
+        val linkPromptVisible = (state as? ReaderUiState.Ready)?.pendingExternalLink != null
+        DisposableEffect(linkPromptVisible) {
+            val held = linkPromptVisible
+            if (held) callbacks.onMenuHoldChanged(true)
+            onDispose {
+                if (held) callbacks.onMenuHoldChanged(false)
+            }
+        }
+        val externalPromptVisible = externalOpenPrompt != null
+        DisposableEffect(externalPromptVisible) {
+            val held = externalPromptVisible
+            if (held) callbacks.onMenuHoldChanged(true)
+            onDispose {
+                if (held) callbacks.onMenuHoldChanged(false)
             }
         }
 
@@ -245,7 +280,13 @@ fun ReaderChrome(
                             ReaderUiState.Idle -> IdleChrome(interactiveCallbacks, openDesign)
                             is ReaderUiState.Loading -> LoadingChrome(state)
                             is ReaderUiState.Failed -> FailedChrome(state, interactiveCallbacks, openDesign)
-                            is ReaderUiState.Ready -> ReadyChrome(state, interactiveCallbacks, openDesign)
+                            is ReaderUiState.Ready -> ReadyChrome(
+                                state = state,
+                                callbacks = interactiveCallbacks,
+                                onOpenDesign = openDesign,
+                                bookmarks = bookmarks,
+                                bookmarkMessage = bookmarkMessage,
+                            )
                         }
                     }
                 }
@@ -290,6 +331,31 @@ fun ReaderChrome(
                 onDismiss = { designDialogVisible = false },
             )
         }
+        externalOpenPrompt?.let { prompt ->
+            ExternalOpenDialog(
+                prompt = prompt,
+                onAdd = callbacks.onAcceptExternalOpen,
+                onDecline = callbacks.onDeclineExternalOpen,
+            )
+        }
+        // Диалог ссылки живёт на верхнем уровне оболочки, а не внутри
+        // ReadyChrome: при свёрнутом меню содержимое панели не композируется,
+        // и подтверждение перехода должно появляться сразу после клика.
+        val pendingLink = (state as? ReaderUiState.Ready)?.pendingExternalLink
+        if (pendingLink != null) {
+            PendingLinkDialog(
+                url = pendingLink,
+                baseUri = (state as ReaderUiState.Ready).pendingExternalLinkBase,
+                onStay = interactiveCallbacks.onDismissExternalLink,
+                onOpen = interactiveCallbacks.onOpenExternalLink,
+            )
+        }
+        linkMessage?.let { message ->
+            LinkErrorDialog(
+                message = message,
+                onDismiss = interactiveCallbacks.onDismissLinkMessage,
+            )
+        }
     }
 }
 
@@ -303,12 +369,30 @@ private fun ReaderChromeCallbacks.withMenuInteraction(): ReaderChromeCallbacks =
     onTextScaleChange = { scale -> onMenuInteraction(); onTextScaleChange(scale) },
     onClearSelection = { onMenuInteraction(); onClearSelection() },
     onDismissExternalLink = { onMenuInteraction(); onDismissExternalLink() },
+    onOpenExternalLink = { url, base ->
+        onMenuInteraction()
+        onOpenExternalLink(url, base)
+    },
+    onDismissLinkMessage = { onMenuInteraction(); onDismissLinkMessage() },
+    onAcceptExternalOpen = { onMenuInteraction(); onAcceptExternalOpen() },
+    onDeclineExternalOpen = { onMenuInteraction(); onDeclineExternalOpen() },
     onOpenDocument = onOpenDocument?.let { action ->
         {
             onMenuInteraction()
             action()
         }
     },
+    onOpenLibrary = onOpenLibrary?.let { action ->
+        {
+            onMenuInteraction()
+            action()
+        }
+    },
+    onAddBookmark = { comment -> onMenuInteraction(); onAddBookmark(comment) },
+    onUpdateBookmarkComment = { id, comment -> onMenuInteraction(); onUpdateBookmarkComment(id, comment) },
+    onDeleteBookmark = { id -> onMenuInteraction(); onDeleteBookmark(id) },
+    onJumpToBookmark = { bookmark -> onMenuInteraction(); onJumpToBookmark(bookmark) },
+    onDismissBookmarkMessage = { onMenuInteraction(); onDismissBookmarkMessage() },
     onAppThemeSelected = { id -> onMenuInteraction(); onAppThemeSelected(id) },
     onGlassTintChanged = { value -> onMenuInteraction(); onGlassTintChanged(value) },
     onButtonTintChanged = { value -> onMenuInteraction(); onButtonTintChanged(value) },
@@ -433,6 +517,14 @@ private fun IdleChrome(callbacks: ReaderChromeCallbacks, onOpenDesign: () -> Uni
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
+            callbacks.onOpenLibrary?.let { openLibrary ->
+                GlassOutlinedButton(
+                    onClick = openLibrary,
+                    contentPadding = compactButtonPadding(),
+                ) {
+                    Text("Библиотека")
+                }
+            }
             GlassOutlinedButton(
                 onClick = onOpenDesign,
                 contentPadding = compactButtonPadding(),
@@ -442,8 +534,9 @@ private fun IdleChrome(callbacks: ReaderChromeCallbacks, onOpenDesign: () -> Uni
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Выберите локальный документ: PDF, EPUB, FB2, DOCX, HTML или TXT. " +
-                "Файл копируется во временное хранилище и открывается офлайн.",
+            "Откройте библиотеку, чтобы добавить книгу: PDF, EPUB, FB2, DOCX, " +
+                "HTML, TXT или Markdown. Файл можно сохранить копией в библиотеке " +
+                "или связать с ним; чтение работает офлайн.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -488,6 +581,14 @@ private fun FailedChrome(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
+            callbacks.onOpenLibrary?.let { openLibrary ->
+                GlassOutlinedButton(
+                    onClick = openLibrary,
+                    contentPadding = compactButtonPadding(),
+                ) {
+                    Text("Библиотека")
+                }
+            }
             GlassOutlinedButton(
                 onClick = onOpenDesign,
                 contentPadding = compactButtonPadding(),
@@ -514,6 +615,8 @@ private fun ReadyChrome(
     state: ReaderUiState.Ready,
     callbacks: ReaderChromeCallbacks,
     onOpenDesign: () -> Unit,
+    bookmarks: List<Bookmark>,
+    bookmarkMessage: String?,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -534,7 +637,14 @@ private fun ReadyChrome(
         Spacer(Modifier.height(4.dp))
         ProgressInfo(state.progress)
         Spacer(Modifier.height(6.dp))
-        ReadyControls(state, callbacks, onOpenDesign)
+        ReadyControls(state, callbacks, onOpenDesign, bookmarks)
+        bookmarkMessage?.let { message ->
+            NoticeCard(
+                text = message,
+                actionLabel = "Понятно",
+                onAction = callbacks.onDismissBookmarkMessage,
+            )
+        }
         state.selectedText?.let { selected ->
             NoticeCard(
                 text = "Выделено: $selected",
@@ -542,14 +652,112 @@ private fun ReadyChrome(
                 onAction = callbacks.onClearSelection,
             )
         }
-        state.pendingExternalLink?.let { link ->
-            NoticeCard(
-                text = "Внешняя ссылка (не открывается автоматически): $link",
-                actionLabel = "Скрыть",
-                onAction = callbacks.onDismissExternalLink,
-            )
-        }
     }
+}
+
+@Composable
+private fun PendingLinkDialog(
+    url: String,
+    baseUri: String?,
+    onStay: () -> Unit,
+    onOpen: (String, String?) -> Unit,
+) {
+    val isWebsite = url.startsWith("http://", ignoreCase = true) ||
+        url.startsWith("https://", ignoreCase = true)
+    AlertDialog(
+        onDismissRequest = onStay,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text(if (isWebsite) "Переход на внешний сайт" else "Открыть другой файл") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isWebsite) {
+                        "Это ссылка на внешний ресурс. Она откроется в браузере по умолчанию, " +
+                            "а если он не выбран — появится выбор приложения."
+                    } else {
+                        "Это ссылка на другой файл. Он откроется в подходящем приложении, " +
+                            "а если оно не выбрано — появится выбор приложения."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onOpen(url, baseUri) }) {
+                Text(if (isWebsite) "Перейти" else "Открыть")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onStay) {
+                Text("Остаться")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExternalOpenDialog(
+    prompt: ExternalOpenPrompt,
+    onAdd: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDecline,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Добавить файл в библиотеку?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = prompt.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Этого файла ещё нет в библиотеке. Добавьте его, чтобы сохранять " +
+                        "позицию чтения, настройки и закладки. Если не добавлять, файл откроется " +
+                        "только для просмотра и ничего не сохранится.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAdd) {
+                Text("Добавить в библиотеку")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDecline) {
+                Text("Не добавлять")
+            }
+        },
+    )
+}
+
+@Composable
+private fun LinkErrorDialog(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Ссылка не открылась") },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Понятно")
+            }
+        },
+    )
 }
 
 @Composable
@@ -592,13 +800,16 @@ private fun ReadyControls(
     state: ReaderUiState.Ready,
     callbacks: ReaderChromeCallbacks,
     onOpenDesign: () -> Unit,
+    bookmarks: List<Bookmark>,
 ) {
     val actions = state.actions
     var tocVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
+    var bookmarksVisible by remember { mutableStateOf(false) }
     var pageInput by remember { mutableStateOf("") }
 
-    val menuShouldStayOpen = tocVisible || (settingsVisible && actions.showSettings)
+    val menuShouldStayOpen = tocVisible || bookmarksVisible ||
+        (settingsVisible && actions.showSettings)
     DisposableEffect(menuShouldStayOpen) {
         val held = menuShouldStayOpen
         if (held) callbacks.onMenuHoldChanged(true)
@@ -651,6 +862,25 @@ private fun ReadyControls(
                     contentPadding = compactButtonPadding(),
                 ) {
                     Text(if (settingsVisible) "Скрыть настройки" else "Настройки")
+                }
+            }
+            if (state.bookmarksAvailable) {
+                GlassOutlinedButton(
+                    onClick = {
+                        callbacks.onMenuInteraction()
+                        bookmarksVisible = true
+                    },
+                    contentPadding = compactButtonPadding(),
+                ) {
+                    Text("Закладки")
+                }
+            }
+            callbacks.onOpenLibrary?.let { openLibrary ->
+                GlassOutlinedButton(
+                    onClick = openLibrary,
+                    contentPadding = compactButtonPadding(),
+                ) {
+                    Text("Библиотека")
                 }
             }
             GlassOutlinedButton(
@@ -717,6 +947,17 @@ private fun ReadyControls(
                 tocVisible = false
                 callbacks.onGoTo(target)
             },
+        )
+    }
+
+    if (bookmarksVisible && state.bookmarksAvailable) {
+        BookmarksDialog(
+            bookmarks = bookmarks,
+            selectedText = state.selectedText,
+            hasSelectionRange = state.selectionStart != null && state.selectionEnd != null &&
+                state.selectionStart.documentId == state.selectionEnd.documentId,
+            callbacks = callbacks,
+            onDismiss = { bookmarksVisible = false },
         )
     }
 }
@@ -1031,6 +1272,148 @@ private fun TocDialog(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
+            }
+        },
+    )
+}
+
+@Composable
+private fun BookmarksDialog(
+    bookmarks: List<Bookmark>,
+    selectedText: String?,
+    hasSelectionRange: Boolean,
+    callbacks: ReaderChromeCallbacks,
+    onDismiss: () -> Unit,
+) {
+    var newComment by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<BookmarkId?>(null) }
+    var editingComment by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Закладки") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (!selectedText.isNullOrBlank()) {
+                    Text(
+                        text = "Выделено: $selectedText",
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (hasSelectionRange) {
+                            "Диапазон выделения будет сохранён."
+                        } else {
+                            "Точный диапазон для этого формата недоступен — " +
+                                "закладка сохранит текущую позицию и цитату."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = newComment,
+                    onValueChange = {
+                        callbacks.onMenuInteraction()
+                        newComment = it
+                    },
+                    label = { Text("Комментарий к закладке") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+                Button(
+                    onClick = {
+                        callbacks.onAddBookmark(newComment)
+                        newComment = ""
+                    },
+                    modifier = Modifier.padding(top = 6.dp),
+                ) {
+                    Text("Добавить закладку")
+                }
+                Spacer(Modifier.height(8.dp))
+                if (bookmarks.isEmpty()) {
+                    Text(
+                        "Закладок пока нет",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                bookmarks.forEach { bookmark ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                            bookmark.quote?.let { quote ->
+                                Text(
+                                    "«$quote»",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (editingId == bookmark.id) {
+                                OutlinedTextField(
+                                    value = editingComment,
+                                    onValueChange = { editingComment = it },
+                                    label = { Text("Комментарий") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = {
+                                        callbacks.onUpdateBookmarkComment(bookmark.id, editingComment)
+                                        editingId = null
+                                    }) {
+                                        Text("Сохранить")
+                                    }
+                                    TextButton(onClick = { editingId = null }) {
+                                        Text("Отмена")
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    bookmark.comment.ifBlank { "Без комментария" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(onClick = {
+                                        callbacks.onJumpToBookmark(bookmark)
+                                        onDismiss()
+                                    }) {
+                                        Text("Перейти")
+                                    }
+                                    TextButton(onClick = {
+                                        editingId = bookmark.id
+                                        editingComment = bookmark.comment
+                                    }) {
+                                        Text("Изменить комментарий")
+                                    }
+                                    TextButton(onClick = {
+                                        callbacks.onDeleteBookmark(bookmark.id)
+                                    }) {
+                                        Text("Удалить")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

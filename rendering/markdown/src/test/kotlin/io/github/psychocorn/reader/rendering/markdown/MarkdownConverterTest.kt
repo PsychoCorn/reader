@@ -1,6 +1,7 @@
 package io.github.psychocorn.reader.rendering.markdown
 
 import io.github.psychocorn.reader.rendering.webflow.FlowEnhancement
+import java.net.URLDecoder
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,8 +156,11 @@ class MarkdownConverterTest {
             <script>alert('xss')</script>
             <img src=x onerror=alert(1)>
 
-            [плохая](javascript:alert(1)) [файл](file:///etc/passwd)
-            [хорошая](https://example.org/a) [якорь](#anchor)
+            [плохая](javascript:alert(1)) [данные](data:text/html,evil)
+            [скрипт](vbscript:msgbox(1)) [блоб](blob:https://evil.example/id)
+            [файл](file:///etc/passwd) [контент](content://io.github.psychocorn.reader.documents/files/book.pdf)
+            [относительная](chapters/next.docx) [хорошая](https://example.org/a) [якорь](#anchor)
+            [protocol-relative](//evil.example/x)
             ![внешняя](https://example.org/tracker.png)
             ![данные]($png)
             ![svg](data:image/svg+xml;base64,PHN2Zz4=)
@@ -170,9 +174,26 @@ class MarkdownConverterTest {
         assertTrue(doc.select("script").isEmpty())
         assertTrue(doc.select("img[onerror]").isEmpty())
         val hrefs = doc.select("a[href]").map { it.attr("href") }
-        assertTrue(hrefs.contains("https://example.org/a"))
-        assertTrue(hrefs.contains("#anchor"))
-        assertFalse(hrefs.any { it.startsWith("javascript:", true) || it.startsWith("file:", true) })
+        assertEquals(
+            listOf(
+                "file:///etc/passwd",
+                "content://io.github.psychocorn.reader.documents/files/book.pdf",
+                "chapters/next.docx",
+                "https://example.org/a",
+                "#anchor",
+            ),
+            hrefs,
+        )
+        assertFalse(
+            hrefs.any {
+                it.startsWith("javascript:", true) ||
+                    it.startsWith("data:", true) ||
+                    it.startsWith("vbscript:", true) ||
+                    it.startsWith("blob:", true) ||
+                    it.startsWith("//")
+            },
+        )
+        assertFalse(model.htmlBody.contains("evil.example", ignoreCase = true))
         val images = doc.select("img")
         assertEquals(1, images.size)
         assertEquals(png, images.single().attr("src"))
@@ -183,6 +204,99 @@ class MarkdownConverterTest {
         assertTrue(doc.text().contains("☑"))
         assertTrue(doc.text().contains("☐"))
         assertTrue(doc.select("[onclick], [onerror], [style]").isEmpty())
+    }
+
+    @Test
+    fun `local relative file and content links survive while active schemes do not`() {
+        val markdown = """
+            [вложенный](chapters/next.docx?download=1#page=2)
+            [родитель](../notes/file.pdf)
+            [текущий](./book.fb2)
+            [имя](имя.docx)
+            [кодированный](path/with%20space/file%20name.pdf?x=1#frag)
+            [файл](file:///sdcard/Download/reader-samples/notes.txt)
+            [контент](content://io.github.psychocorn.reader.documents/files/book.pdf)
+            [js](javascript:alert(1))
+            [data](data:text/html,evil)
+            [vb](vbscript:msgbox(1))
+            [blob](blob:https://evil.example/id)
+            [intent](intent:#Intent;scheme=evil;end)
+            [protocol-relative](//evil.example/x)
+        """.trimIndent()
+        val conversion = MarkdownConverter.convert(markdown)
+        val doc = Jsoup.parseBodyFragment(conversion.model.htmlBody)
+        val hrefs = doc.select("a[href]").map { it.attr("href") }
+
+        assertEquals(
+            listOf(
+                "chapters/next.docx?download=1#page=2",
+                "../notes/file.pdf",
+                "./book.fb2",
+                "имя.docx",
+                "path/with space/file name.pdf?x=1#frag",
+                "file:///sdcard/Download/reader-samples/notes.txt",
+                "content://io.github.psychocorn.reader.documents/files/book.pdf",
+            ),
+            hrefs.map { URLDecoder.decode(it, "UTF-8") },
+        )
+        assertEquals(
+            "path/with%20space/file%20name.pdf?x=1#frag",
+            hrefs[4],
+        )
+        assertFalse(doc.text().contains("javascript:", ignoreCase = true))
+        assertFalse(conversion.model.htmlBody.contains("evil.example", ignoreCase = true))
+    }
+
+    @Test
+    fun `headings get github style slugs and internal href targets heading`() {
+        val markdown = """
+            # Тестовый Markdown-документ
+
+            [к началу](#тестовый-markdown-документ)
+
+            ## Привет, мир! (2026)
+
+            ### snake_case и дефис
+        """.trimIndent()
+        val conversion = MarkdownConverter.convert(markdown)
+        val model = conversion.model
+        val doc = Jsoup.parseBodyFragment(model.htmlBody)
+
+        assertEquals(
+            listOf(
+                "тестовый-markdown-документ",
+                "привет-мир-2026",
+                "snake_case-и-дефис",
+            ),
+            docIds(conversion),
+        )
+        val flat = mutableListOf<io.github.psychocorn.reader.rendering.webflow.FlowTocEntry>()
+        fun visit(entries: List<io.github.psychocorn.reader.rendering.webflow.FlowTocEntry>) {
+            entries.forEach { flat.add(it); visit(it.children) }
+        }
+        visit(model.toc)
+        assertEquals(docIds(conversion), flat.map { it.id })
+
+        val href = doc.selectFirst("a[href^=#]")!!.attr("href")
+        val fragment = URLDecoder.decode(href.removePrefix("#"), "UTF-8")
+        assertEquals("тестовый-markdown-документ", fragment)
+        assertEquals(fragment, doc.selectFirst("h1")!!.id())
+    }
+
+    @Test
+    fun `empty slug only gets md-heading fallback while duplicates get suffix ids`() {
+        val fallback = MarkdownConverter.convert("# !!!\n\n# ???\n\n# A")
+        assertEquals(listOf("md-heading-1", "md-heading-2", "a"), docIds(fallback))
+
+        val collisions = MarkdownConverter.convert("# A\n\n# A\n\n# A-1\n\n# A")
+        assertEquals(listOf("a", "a-1", "a-1-1", "a-2"), docIds(collisions))
+
+        val blockCollision = MarkdownConverter.convert("# md-block-1\n\nТекст")
+        val ids = Jsoup.parseBodyFragment(blockCollision.model.htmlBody)
+            .select("[id]")
+            .map { it.id() }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue("md-block-1" in ids)
     }
 
     @Test
@@ -205,6 +319,7 @@ class MarkdownConverterTest {
         val model = conversion.model
         val ids = docIds(conversion)
         assertEquals(ids.size, ids.toSet().size)
+        assertEquals(listOf("a", "a-1", "a-2"), ids)
         val flat = mutableListOf<io.github.psychocorn.reader.rendering.webflow.FlowTocEntry>()
         fun visit(entries: List<io.github.psychocorn.reader.rendering.webflow.FlowTocEntry>) {
             entries.forEach { flat.add(it); visit(it.children) }
@@ -212,7 +327,7 @@ class MarkdownConverterTest {
         visit(model.toc)
         assertEquals(listOf("A", "A", "A"), flat.map { it.title })
         assertEquals(flat.size, ids.size)
-        assertTrue(ids.all { it.startsWith("md-heading-") })
+        assertEquals(ids, flat.map { it.id })
     }
 
     private fun docIds(conversion: MarkdownConversion): List<String> =

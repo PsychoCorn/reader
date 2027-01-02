@@ -45,6 +45,9 @@ kotlin {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":feature:reader"))
+    implementation(project(":feature:library"))
+    implementation(project(":core:library"))
+    implementation(project(":platform:library"))
     implementation(project(":rendering:api"))
     implementation(project(":rendering:pdf"))
     implementation(project(":rendering:epub"))
@@ -57,6 +60,8 @@ dependencies {
     implementation(project(":platform:documents"))
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.core)
+    implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
     testImplementation(project(":testing:rendering"))

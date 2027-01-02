@@ -3,9 +3,9 @@ package io.github.psychocorn.reader.rendering.html
 import io.github.psychocorn.reader.rendering.webflow.FlowBlock
 import io.github.psychocorn.reader.rendering.webflow.FlowContentKind
 import io.github.psychocorn.reader.rendering.webflow.FlowDocumentModel
+import io.github.psychocorn.reader.rendering.webflow.FlowLinkPolicy
 import io.github.psychocorn.reader.rendering.webflow.FlowOptions
 import io.github.psychocorn.reader.rendering.webflow.FlowTocEntry
-import java.util.Locale
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Document
@@ -21,8 +21,9 @@ import org.jsoup.safety.Safelist
  * очищенный фрагмент тела, собранный заново jsoup. Опасные элементы
  * вырезаются целиком (вместе с содержимым), у остальных остаётся белый список
  * тегов/атрибутов. Ссылки и изображения дополнительно проверяются вручную:
- * `Safelist` без протоколов сам по себе пропустил бы `javascript:` и
- * относительные URL.
+ * `Safelist` без протоколов сам по себе пропустил бы `javascript:`. Для `href`
+ * применяется общая [FlowLinkPolicy] (включая относительные и локальные
+ * `file:`/`content:`), а изображения по-прежнему только встроенные data-URL.
  *
  * Блоки: листовые логические единицы потока. Контейнеры (`div`, `section`,
  * списки, цитата с абзацами и т.п.) не размечаются; текст, оказавшийся
@@ -255,9 +256,9 @@ internal object HtmlSanitizer {
                 replaceAnchorWithSpan(anchor)
                 continue
             }
-            val href = anchor.attr("href")
-            if (isSafeHref(href)) {
-                anchor.attr("href", href.trim())
+            val href = FlowLinkPolicy.sanitizeHref(anchor.attr("href"))
+            if (href != null) {
+                anchor.attr("href", href)
             } else {
                 replaceAnchorWithSpan(anchor)
             }
@@ -277,31 +278,6 @@ internal object HtmlSanitizer {
         }
         for (child in anchor.childNodes().toList()) span.appendChild(child)
         anchor.replaceWith(span)
-    }
-
-    /**
-     * Разрешены только `#fragment`, `http://`, `https://` и `mailto:`.
-     * Перед проверкой из строки удаляются пробелы и управляющие символы:
-     * браузеры игнорируют их внутри схемы (`java\nscript:`), и такой обход
-     * не должен проходить. Относительные, protocol-relative и прочие схемы
-     * (`javascript:`, `data:`, `file:`, `blob:` и т.д.) не допускаются.
-     */
-    private fun isSafeHref(raw: String): Boolean {
-        val value = raw.trim()
-        if (value.isEmpty()) return false
-        if (value.startsWith("#")) return true
-        val probe = buildString {
-            for (character in value) {
-                if (character.code <= 0x20 || character.code == 0x7F || character.isWhitespace()) continue
-                append(character)
-            }
-        }.lowercase(Locale.ROOT)
-        return when {
-            probe.startsWith("http://") -> probe.length > "http://".length
-            probe.startsWith("https://") -> probe.length > "https://".length
-            probe.startsWith("mailto:") -> probe.length > "mailto:".length
-            else -> false
-        }
     }
 
     /**

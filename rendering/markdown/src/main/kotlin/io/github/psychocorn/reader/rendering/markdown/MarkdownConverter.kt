@@ -4,8 +4,10 @@ import io.github.psychocorn.reader.rendering.webflow.FlowBlock
 import io.github.psychocorn.reader.rendering.webflow.FlowContentKind
 import io.github.psychocorn.reader.rendering.webflow.FlowDocumentModel
 import io.github.psychocorn.reader.rendering.webflow.FlowEnhancement
+import io.github.psychocorn.reader.rendering.webflow.FlowLinkPolicy
 import io.github.psychocorn.reader.rendering.webflow.FlowOptions
 import io.github.psychocorn.reader.rendering.webflow.FlowTocEntry
+import java.util.Locale
 import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TablesExtension
@@ -92,7 +94,7 @@ internal object MarkdownConverter {
         sanitizeAttributes(body)
         replaceMermaidBlocks(mermaidCodes)
         replaceMathTokens(body, tokens, protector.tokenRegex)
-        assignHeadingIds(body)
+        val usedIds = assignHeadingIds(body)
 
         val blockElements = ArrayList<Element>()
         normalizeContainer(body, blockElements)
@@ -104,8 +106,9 @@ internal object MarkdownConverter {
         val texts = blockElements.map { normalizeText(rawTextContent(it)) }
 
         blockElements.forEachIndexed { index, element ->
-            val id = element.id().ifEmpty { "md-block-$index" }
-            if (element.id().isEmpty()) element.attr("id", id)
+            if (element.id().isEmpty()) {
+                element.attr("id", uniqueId("md-block-$index", usedIds))
+            }
             element.attr("data-flow-block", index.toString())
         }
 
@@ -344,15 +347,13 @@ internal object MarkdownConverter {
             element.clearAttributes()
             when (tag) {
                 "a" -> {
-                    attributes["href"]?.trim()?.let { href ->
-                        if (isSafeHref(href)) {
-                            element.attr("href", href)
-                            if (href.startsWith("http://", true) ||
-                                href.startsWith("https://", true) ||
-                                href.startsWith("mailto:", true)
-                            ) {
-                                element.attr("rel", "noopener noreferrer")
-                            }
+                    FlowLinkPolicy.sanitizeHref(attributes["href"])?.let { href ->
+                        element.attr("href", href)
+                        if (href.startsWith("http://", true) ||
+                            href.startsWith("https://", true) ||
+                            href.startsWith("mailto:", true)
+                        ) {
+                            element.attr("rel", "noopener noreferrer")
                         }
                     }
                     attributes["title"]?.let { element.attr("title", it) }
@@ -378,14 +379,6 @@ internal object MarkdownConverter {
                 else -> Unit
             }
         }
-    }
-
-    private fun isSafeHref(href: String): Boolean {
-        if (href.isEmpty()) return false
-        if (href.any { it.isWhitespace() || it.isISOControl() }) return false
-        if (href.startsWith("#")) return true
-        val lower = href.lowercase()
-        return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")
     }
 
     private fun isSafeImageData(src: String): Boolean =
@@ -451,12 +444,61 @@ internal object MarkdownConverter {
     private val Regex.prefixLiteral: String
         get() = pattern.removePrefix("\\Q").substringBefore("\\E")
 
-    private fun assignHeadingIds(body: Element) {
-        var counter = 0
+    /**
+     * Назначает заголовкам уникальные slug-id в стиле GitHub, сохраняя
+     * исходный текст заголовка в оглавлении и fallback только для пустого
+     * slug (например, заголовка из одной пунктуации).
+     */
+    private fun assignHeadingIds(body: Element): MutableSet<String> {
+        val usedIds = HashSet<String>()
+        var fallbackCounter = 0
         for (heading in body.select("h1, h2, h3, h4, h5, h6")) {
-            counter += 1
-            heading.attr("id", "md-heading-$counter")
+            fallbackCounter += 1
+            val text = normalizeText(rawTextContent(heading))
+            val slug = githubSlug(text)
+            val base = slug.ifEmpty { "md-heading-$fallbackCounter" }
+            heading.attr("id", uniqueId(base, usedIds))
         }
+        return usedIds
+    }
+
+    /**
+     * Нижний регистр, Unicode-буквы/цифры и комбинирующие знаки сохраняются,
+     * пунктуация и символы удаляются, пробелы становятся дефисами. Дефис и
+     * подчёркивание, как и на GitHub, остаются частью slug; несколько
+     * пробелов после удаления знаков могут дать несколько дефисов.
+     */
+    private fun githubSlug(text: String): String {
+        val lower = text.lowercase(Locale.ROOT)
+        val slug = StringBuilder(lower.length)
+        var index = 0
+        while (index < lower.length) {
+            val codePoint = lower.codePointAt(index)
+            index += Character.charCount(codePoint)
+            when {
+                codePoint == '-'.code || codePoint == '_'.code -> slug.appendCodePoint(codePoint)
+                Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) -> slug.append('-')
+                isSlugLetterOrNumber(codePoint) -> slug.appendCodePoint(codePoint)
+            }
+        }
+        return slug.toString()
+    }
+
+    private fun isSlugLetterOrNumber(codePoint: Int): Boolean {
+        if (Character.isLetterOrDigit(codePoint)) return true
+        val type = Character.getType(codePoint)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt() ||
+            type == Character.LETTER_NUMBER.toInt() ||
+            type == Character.OTHER_NUMBER.toInt()
+    }
+
+    private fun uniqueId(base: String, used: MutableSet<String>): String {
+        if (used.add(base)) return base
+        var suffix = 1
+        while (!used.add("$base-$suffix")) suffix += 1
+        return "$base-$suffix"
     }
 
     // ----- блоки и оглавление -----

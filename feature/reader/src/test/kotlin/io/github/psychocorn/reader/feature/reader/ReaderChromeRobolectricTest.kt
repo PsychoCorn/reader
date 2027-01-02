@@ -543,6 +543,188 @@ class ReaderChromeRobolectricTest {
         assertFalse("После ручного раскрытия таймер должен работать", viewModel.menuExpanded.value)
     }
 
+    @Test
+    fun externalWebsiteShowsConfirmationWithStayAndGoInsteadOfNotice() {
+        val base = readyStateWithSettings()
+        var state by mutableStateOf(
+            base.copy(pendingExternalLink = "https://example.org/docs"),
+        )
+        var dismissals = 0
+        var openedUrl: String? = null
+        var openedBase: String? = null
+        compose.setContent {
+            ReaderChrome(
+                state = state,
+                callbacks = ReaderChromeCallbacks(
+                    onDismissExternalLink = {
+                        dismissals += 1
+                        state = state.copy(
+                            pendingExternalLink = null,
+                            pendingExternalLinkBase = null,
+                        )
+                    },
+                    onOpenExternalLink = { url, baseUri ->
+                        openedUrl = url
+                        openedBase = baseUri
+                        state = state.copy(
+                            pendingExternalLink = null,
+                            pendingExternalLinkBase = null,
+                        )
+                    },
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Внешняя ссылка (не открывается автоматически): https://example.org/docs")
+            .assertDoesNotExist()
+        compose.onNodeWithText("Переход на внешний сайт").assertIsDisplayed()
+        compose.onNodeWithText("https://example.org/docs").assertIsDisplayed()
+        compose.onNodeWithText("Остаться").assertIsDisplayed()
+        compose.onNodeWithText("Перейти").assertIsDisplayed()
+
+        compose.onNodeWithText("Остаться").performClick()
+        compose.waitForIdle()
+        assertEquals(1, dismissals)
+        assertNull(openedUrl)
+        compose.onNodeWithText("Переход на внешний сайт").assertDoesNotExist()
+
+        state = state.copy(pendingExternalLink = "https://example.org/next")
+        compose.waitForIdle()
+        compose.onNodeWithText("Перейти").performClick()
+        compose.waitForIdle()
+        assertEquals("https://example.org/next", openedUrl)
+        assertNull(openedBase)
+        compose.onNodeWithText("Переход на внешний сайт").assertDoesNotExist()
+    }
+
+    @Test
+    fun externalLinkConfirmationAppearsImmediatelyWhenMenuIsCollapsed() {
+        val ready = readyStateWithSettings().copy(
+            pendingExternalLink = "https://example.org/collapsed",
+        )
+        compose.setContent {
+            ReaderChrome(
+                state = ready,
+                menuExpanded = false,
+                callbacks = ReaderChromeCallbacks(),
+            )
+        }
+        compose.waitForIdle()
+
+        // Панель меню в этом состоянии не композируется, но подтверждение
+        // перехода обязано быть видно без дополнительного раскрытия меню.
+        compose.onNodeWithText("Переход на внешний сайт").assertIsDisplayed()
+        compose.onNodeWithText("Остаться").assertIsDisplayed()
+        compose.onNodeWithText("Перейти").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Открыть меню").assertIsDisplayed()
+    }
+
+    @Test
+    fun localFileLinkShowsFileConfirmationAndPassesOriginalDocumentAsBase() {
+        val baseUri = "content://com.example.docs/document/reader%3Asample.md"
+        var state by mutableStateOf(
+            readyStateWithSettings().copy(
+                pendingExternalLink = "../files/other.pdf#page=2",
+                pendingExternalLinkBase = baseUri,
+            ),
+        )
+        var opened: Pair<String, String?>? = null
+        compose.setContent {
+            ReaderChrome(
+                state = state,
+                callbacks = ReaderChromeCallbacks(
+                    onOpenExternalLink = { url, base ->
+                        opened = url to base
+                        state = state.copy(
+                            pendingExternalLink = null,
+                            pendingExternalLinkBase = null,
+                        )
+                    },
+                    onDismissExternalLink = {
+                        state = state.copy(
+                            pendingExternalLink = null,
+                            pendingExternalLinkBase = null,
+                        )
+                    },
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Открыть другой файл").assertIsDisplayed()
+        compose.onNodeWithText("../files/other.pdf#page=2").assertIsDisplayed()
+        compose.onNodeWithText("Остаться").assertIsDisplayed()
+        compose.onNodeWithText("Открыть").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        assertEquals("../files/other.pdf#page=2" to baseUri, opened)
+        compose.onNodeWithText("Открыть другой файл").assertDoesNotExist()
+    }
+
+    @Test
+    fun externalOpenPromptOffersAddOrReadOnlyAndCallsCorrespondingActions() {
+        var prompt by mutableStateOf<ExternalOpenPrompt?>(ExternalOpenPrompt("external.md"))
+        var added = 0
+        var declined = 0
+        compose.setContent {
+            ReaderChrome(
+                state = ReaderUiState.Idle,
+                externalOpenPrompt = prompt,
+                callbacks = ReaderChromeCallbacks(
+                    onAcceptExternalOpen = {
+                        added += 1
+                        prompt = null
+                    },
+                    onDeclineExternalOpen = {
+                        declined += 1
+                        prompt = null
+                    },
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Добавить файл в библиотеку?").assertIsDisplayed()
+        compose.onNodeWithText("external.md").assertIsDisplayed()
+        compose.onNodeWithText("Добавить в библиотеку").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(1, added)
+        assertEquals(0, declined)
+
+        prompt = ExternalOpenPrompt("readonly.txt")
+        compose.waitForIdle()
+        compose.onNodeWithText("Добавить файл в библиотеку?").assertIsDisplayed()
+        compose.onNodeWithText("readonly.txt").assertIsDisplayed()
+        compose.onNodeWithText("Не добавлять").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(1, added)
+        assertEquals(1, declined)
+        compose.onNodeWithText("Добавить файл в библиотеку?").assertDoesNotExist()
+    }
+
+    @Test
+    fun failedExternalLinkShowsHostMessageUntilDismissed() {
+        var message by mutableStateOf<String?>("Не удалось открыть ссылку: подходящее приложение не найдено")
+        compose.setContent {
+            ReaderChrome(
+                state = readyStateWithSettings(),
+                linkMessage = message,
+                callbacks = ReaderChromeCallbacks(
+                    onDismissLinkMessage = { message = null },
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Не удалось открыть ссылку: подходящее приложение не найдено")
+            .assertIsDisplayed()
+        compose.onNodeWithText("Ссылка не открылась").assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performClick()
+        compose.waitForIdle()
+        assertNull(message)
+    }
+
     private fun readyStateWithSettings(): ReaderUiState.Ready {
         val documentId = DocumentId("menu-settings")
         val capabilities = RenderCapabilities(

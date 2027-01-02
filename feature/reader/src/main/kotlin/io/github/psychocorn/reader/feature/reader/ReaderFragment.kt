@@ -26,6 +26,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.psychocorn.reader.design.AppThemeController
 import io.github.psychocorn.reader.design.AppThemeDefinition
+import io.github.psychocorn.reader.core.library.model.BookId
 import io.github.psychocorn.reader.rendering.api.surface.BoundSurface
 import io.github.psychocorn.reader.rendering.api.surface.ReaderSurfaceHost
 import io.github.psychocorn.reader.rendering.api.session.RenderFailure
@@ -66,7 +67,15 @@ class ReaderFragment : Fragment() {
         themeController = dependencies.readerThemeController
         viewModel = ViewModelProvider(
             hostActivity,
-            ReaderViewModel.Factory(dependencies.readerRegistry),
+            ReaderViewModel.Factory(
+                registry = dependencies.readerRegistry,
+                libraryService = dependencies.libraryService,
+                readingRepository = dependencies.readingRepository,
+                preferencesRepository = dependencies.preferencesRepository,
+                bookmarkRepository = dependencies.bookmarkRepository,
+                writeScope = dependencies.libraryWriteScope,
+                clock = dependencies.clock,
+            ),
         )[ReaderViewModel::class.java]
     }
 
@@ -116,6 +125,11 @@ class ReaderFragment : Fragment() {
             val themeState by themeController.state.collectAsStateWithLifecycle()
             val menuExpanded by viewModel.menuExpanded.collectAsStateWithLifecycle()
             val menuAutoHideMillis by viewModel.menuAutoHideMillis.collectAsStateWithLifecycle()
+            val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+            val bookmarkMessage by viewModel.bookmarkMessage.collectAsStateWithLifecycle()
+            val linkMessage by viewModel.linkMessage.collectAsStateWithLifecycle()
+            val externalOpenPrompt by viewModel.externalOpenPrompt.collectAsStateWithLifecycle()
+            val navigation = readerDependencies.readerNavigation
             val callbacks = ReaderChromeCallbacks(
                 onGoBackward = { viewModel.goBackward() },
                 onGoForward = { viewModel.goForward() },
@@ -125,9 +139,54 @@ class ReaderFragment : Fragment() {
                 onTextScaleChange = { scale -> viewModel.setTextScale(scale) },
                 onClearSelection = { viewModel.clearSelection() },
                 onDismissExternalLink = { viewModel.dismissExternalLink() },
+                onOpenExternalLink = { url, baseUri ->
+                    viewModel.dismissExternalLink()
+                    // Подготовка локальной копии идёт в IO-диспетчере
+                    // лаунчера; результат возвращается в Main и не блокирует
+                    // кадры/касания читалки.
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val opener = readerDependencies.externalLinkOpener
+                        val result = if (opener == null) {
+                            ReaderLinkOpenResult.UNAVAILABLE
+                        } else {
+                            try {
+                                opener.open(url, baseUri)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                ReaderLinkOpenResult.UNAVAILABLE
+                            }
+                        }
+                        when (result) {
+                            ReaderLinkOpenResult.OPENED -> viewModel.dismissLinkMessage()
+                            ReaderLinkOpenResult.NO_HANDLER -> viewModel.reportLinkMessage(
+                                "Не удалось открыть ссылку: подходящее приложение не найдено",
+                            )
+                            ReaderLinkOpenResult.TOO_LARGE -> viewModel.reportLinkMessage(
+                                "Файл слишком большой, чтобы открыть его по ссылке",
+                            )
+                            ReaderLinkOpenResult.UNAVAILABLE -> viewModel.reportLinkMessage(
+                                "Не удалось открыть ссылку или файл",
+                            )
+                        }
+                    }
+                },
+                onDismissLinkMessage = { viewModel.dismissLinkMessage() },
+                onAcceptExternalOpen = { viewModel.acceptExternalOpen() },
+                onDeclineExternalOpen = { viewModel.declineExternalOpen() },
                 onOpenDocument = readerDependencies.documentOpener?.let {
                     { openDocumentPicker() }
                 },
+                onOpenLibrary = if (navigation != null && readerDependencies.libraryService != null) {
+                    { viewModel.openLibrary() }
+                } else {
+                    null
+                },
+                onAddBookmark = { comment -> viewModel.addBookmark(comment) },
+                onUpdateBookmarkComment = { id, comment -> viewModel.updateBookmarkComment(id, comment) },
+                onDeleteBookmark = { id -> viewModel.deleteBookmark(id) },
+                onJumpToBookmark = { bookmark -> viewModel.jumpToBookmark(bookmark) },
+                onDismissBookmarkMessage = { viewModel.dismissBookmarkMessage() },
                 onAppThemeSelected = { id -> themeController.selectTheme(id) },
                 onGlassTintChanged = { tint -> themeController.setGlassTint(tint) },
                 onButtonTintChanged = { tint -> themeController.setButtonTint(tint) },
@@ -150,6 +209,10 @@ class ReaderFragment : Fragment() {
                 themeState = themeState,
                 menuExpanded = menuExpanded,
                 menuAutoHideMillis = menuAutoHideMillis,
+                bookmarks = bookmarks,
+                bookmarkMessage = bookmarkMessage,
+                linkMessage = linkMessage,
+                externalOpenPrompt = externalOpenPrompt,
             )
         }
         return root
@@ -158,6 +221,7 @@ class ReaderFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         applyTheme(themeController.state.value.effectiveTheme)
+        ensureInitialBookOpened(savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -168,8 +232,28 @@ class ReaderFragment : Fragment() {
                 launch {
                     viewModel.uiState.collect { state -> syncSurface(state) }
                 }
+                launch {
+                    viewModel.libraryVisible.collect { visible ->
+                        if (visible) {
+                            readerDependencies.readerNavigation?.openLibrary()
+                        }
+                    }
+                }
+                launch {
+                    viewModel.sourceIssue.collect { issue ->
+                        if (issue != null) {
+                            readerDependencies.readerNavigation?.onSourceIssue(issue)
+                            viewModel.dismissSourceIssue()
+                        }
+                    }
+                }
             }
         }
+    }
+
+    override fun onStop() {
+        if (::viewModel.isInitialized) viewModel.flushReading()
+        super.onStop()
     }
 
     override fun onDestroyView() {
@@ -239,6 +323,23 @@ class ReaderFragment : Fragment() {
         openDocumentLauncher.launch(arrayOf("*/*"))
     }
 
+    /**
+     * Холодный старт: последняя книга открывается по BookId из сохранённого
+     * состояния библиотеки; при переходе из библиотеки передаётся явный
+     * BookId. После пересоздания View активный ViewModel уже имеет состояние.
+     */
+    private fun ensureInitialBookOpened(savedInstanceState: Bundle?) {
+        if (readerDependencies.libraryService == null) return
+        if (savedInstanceState != null && viewModel.uiState.value !is ReaderUiState.Idle) return
+        val initial = arguments?.getString(ARG_BOOK_ID)?.let(::BookId)
+        val state = viewModel.uiState.value
+        if (initial != null) {
+            if (state is ReaderUiState.Idle) viewModel.openBook(initial)
+        } else if (state is ReaderUiState.Idle && !viewModel.libraryVisible.value) {
+            viewModel.start()
+        }
+    }
+
     private fun prepareAndOpen(uri: Uri) {
         val opener = readerDependencies.documentOpener ?: return
         viewLifecycleOwner.lifecycleScope.launch {
@@ -301,5 +402,15 @@ class ReaderFragment : Fragment() {
 
         override val viewLifecycleOwner: LifecycleOwner
             get() = this@ReaderFragment.viewLifecycleOwner
+    }
+
+    companion object {
+        private const val ARG_BOOK_ID: String = "reader.book_id"
+
+        fun newInstance(bookId: BookId? = null): ReaderFragment = ReaderFragment().apply {
+            if (bookId != null) {
+                arguments = Bundle().apply { putString(ARG_BOOK_ID, bookId.value) }
+            }
+        }
     }
 }

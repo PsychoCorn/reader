@@ -73,23 +73,36 @@ class Fb2SecurityTest {
     }
 
     @Test
-    fun `only internal and http https mailto links keep href`() {
+    fun `internal web mail local and relative links keep href`() {
         val links = listOf(
             "#note1" to true,
             "http://example.org/a" to true,
             "https://example.org/b" to true,
             "mailto:reader@example.org" to true,
             "HTTPS://EXAMPLE.ORG/C" to true,
+            "file:///etc/passwd" to true,
+            "content://reader.example/files/book.pdf" to true,
+            "chapter2.html" to true,
+            "./chapters/next.fb2" to true,
+            "../notes/file.pdf?download=1#page=2" to true,
+            "path/to/file.pdf" to true,
+            "path/with%20space/file.pdf?x=1#frag" to true,
             "javascript:alert(1)" to false,
+            "JaVaScRiPt:alert(1)" to false,
+            "java\nscript:alert(1)" to false,
             "data:text/html,evil" to false,
-            "file:///etc/passwd" to false,
             "vbscript:msgbox(1)" to false,
+            "blob:https://example.org/id" to false,
+            "intent:#Intent;scheme=evil;end" to false,
             "//evil.example/path" to false,
-            "chapter2.html" to false,
+            "\\\\evil.example\\path" to false,
             "https://example.org/space here" to false,
             "#" to false,
             "#bad id" to false,
             "mailto:" to false,
+            "file:" to false,
+            "content:" to false,
+            "https://" to false,
         )
         val body = buildString {
             append("<body><section><p>")
